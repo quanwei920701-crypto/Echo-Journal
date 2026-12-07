@@ -2,7 +2,7 @@
 
 [English](PRIVACY.md)
 
-本说明适用于 **回响日记（Echo-Journal）v1.0.0**。
+本说明适用于 **回响日记（Echo-Journal）v1.0.1**。
 
 ## 本地数据访问
 

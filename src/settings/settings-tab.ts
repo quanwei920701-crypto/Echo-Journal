@@ -565,6 +565,14 @@ export class EchoJournalSettingTab extends PluginSettingTab {
     if (this.healthState !== "idle") this.openGroups.add("health");
     const healthBody = this.createSettingsGroup(containerEl, "health", t("settings.groupHealthSummary"));
     this.renderHealthSection(healthBody);
+    this.syncSettingLayoutClasses(containerEl);
+  }
+
+  private syncSettingLayoutClasses(root: HTMLElement): void {
+    for (const item of Array.from(root.querySelectorAll<HTMLElement>(".setting-item:not(.setting-item-heading)"))) {
+      const shouldStack = Boolean(item.querySelector('input:not([type="checkbox"]), select, button'));
+      item.classList.toggle("echo-journal__setting-stacked", shouldStack);
+    }
   }
 
   private renderAiEchoSettings(container: HTMLElement): void {
@@ -683,6 +691,7 @@ export class EchoJournalSettingTab extends PluginSettingTab {
           await refreshIndexPanel?.();
         })());
       });
+    apiKeyRow.controlEl.addClass("echo-journal__apikey-control");
     const toggleKeyBtn = apiKeyRow.controlEl.createEl("button", {
       cls: "echo-journal__icon-button echo-journal__apikey-toggle",
       attr: {
@@ -1296,7 +1305,8 @@ export class EchoJournalSettingTab extends PluginSettingTab {
     }
     const deleteBtn = new ButtonComponent(actionsEl);
     deleteBtn.buttonEl.dataset.echoFocusKey = `habit-${habit.habitId}-delete`;
-    deleteBtn.setButtonText(t("settings.deleteHabit")).setWarning();
+    deleteBtn.setButtonText(t("settings.deleteHabit"));
+    deleteBtn.buttonEl.addClass("mod-warning");
     deleteBtn.onClick(() => void this.deleteHabitWithConfirm(habit, statusKey, deleteBtn));
   }
 

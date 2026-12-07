@@ -20,13 +20,6 @@ export default defineConfig(
   },
   ...obsidianmd.configs.recommended,
   {
-    files: ["src/services/journal-service.ts"],
-    rules: {
-      "@typescript-eslint/no-unsafe-assignment": "off",
-      "@typescript-eslint/no-unsafe-member-access": "off",
-    },
-  },
-  {
     files: ["src/settings/settings-tab.ts", "src/views/modals.ts"],
     rules: {
       "@typescript-eslint/no-deprecated": "off",

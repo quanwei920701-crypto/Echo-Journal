@@ -96,7 +96,7 @@
 .echo-journal__home-layout { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr); align-items: start; gap: 22px; margin-top: 22px; }
 .echo-journal__calendar-card { width: 100%; max-width: none; }
 .echo-journal__calendar-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.echo-journal__calendar-subbar { display: contents; }
+.echo-journal__calendar-subbar { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
 .echo-journal__icon-button { width: 40px; min-width: 40px; min-height: 40px; padding: 0; display: inline-grid; place-items: center; background: transparent; border-radius: var(--echo-radius-sm); }
 .echo-journal__calendar-controls > button:not(.echo-journal__icon-button),
 .echo-journal__calendar-today-btn { background: var(--background-primary); border: 1px solid var(--echo-border); color: var(--text-normal); border-radius: var(--echo-radius-sm); white-space: nowrap; flex: 0 0 auto; }
@@ -113,7 +113,7 @@
 .echo-journal__calendar-number { display: inline-grid; place-items: center; min-width: 28px; height: 28px; border-radius: 50%; position: relative; z-index: 2; font-variant-numeric: tabular-nums; }
 .echo-journal__calendar-day.is-today .echo-journal__calendar-number { border: 2px solid var(--interactive-accent); font-weight: 650; }
 .echo-journal__calendar-day.is-today .echo-journal__calendar-number::after { content: attr(data-today-badge); position: absolute; inset-block-start: -9px; inset-inline-end: -9px; font-size: 9px; white-space: nowrap; padding-inline: 3px; border-radius: 4px; color: var(--text-accent); background: var(--background-primary); line-height: 1.1; font-weight: 600; }
-.echo-journal__calendar-day.has-mood-color { background: var(--background-secondary); background: color-mix(in srgb, var(--echo-mood-color) 18%, var(--background-primary)); border-color: color-mix(in srgb, var(--echo-mood-color) 42%, var(--echo-border)); }
+.echo-journal__calendar-day.has-mood-color { background: color-mix(in srgb, var(--echo-mood-color) 18%, var(--background-primary)); border-color: color-mix(in srgb, var(--echo-mood-color) 42%, var(--echo-border)); }
 .echo-journal__calendar-day.has-mood-color:hover { background: color-mix(in srgb, var(--echo-mood-color) 28%, var(--background-primary)); }
 .echo-journal__calendar-mood-icon { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -42%); font-size: 22px; line-height: 1; }
 .echo-journal__calendar-day.has-mood-icon .echo-journal__calendar-number { position: absolute; inset: 4px auto auto 5px; min-width: auto; height: auto; font-size: 12px; }
@@ -379,7 +379,7 @@
   min-height: 0;
   height: auto;
 }
-.echo-journal-editor-controls { width: 100%; margin: 0; flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); column-gap: 12px; position: relative; border-bottom: 1px solid var(--echo-border); background: var(--background-primary); padding: 10px 16px; max-height: 40vh; overflow: hidden; }
+.echo-journal-editor-controls { width: 100%; margin: 0; flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); gap: 0 12px; position: relative; border-bottom: 1px solid var(--echo-border); background: var(--background-primary); padding: 10px 16px; max-height: 40vh; overflow: hidden; }
 .echo-journal-editor-controls .echo-journal__editor-header { grid-column: 1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .echo-journal__editor-header strong { align-self: center; font-size: 17px; }
 .echo-journal__editor-mobile-toggle { display: none; }
@@ -428,7 +428,7 @@
 }
 .echo-journal__mood-grid label:hover,
 .echo-journal__habit-field label:hover { background: var(--background-modifier-hover); }
-.echo-journal__mood-grid label:has(input:checked) { border: 2px solid var(--interactive-accent); padding: 3px 9px; }
+.echo-journal__mood-grid label.is-checked { border: 2px solid var(--interactive-accent); padding: 3px 9px; }
 .echo-journal__habit-field { border: 0; padding: 0 0 4px; margin: 8px 0 0; width: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
 .echo-journal__habit-field legend { width: 100%; font-weight: 600; font-size: var(--font-ui-small); margin-bottom: 5px; }
 .echo-journal__habit-field label { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: var(--font-ui-small); border: 1px solid var(--echo-border); border-radius: var(--echo-radius-sm); }
@@ -954,8 +954,7 @@ body.is-mobile .echo-journal-editor-controls.is-mobile-docked.is-collapsed .echo
   display: grid;
   grid-template-columns: minmax(72px, 88px) minmax(0, 1fr) minmax(72px, 88px);
   grid-template-rows: 460px 30px;
-  column-gap: 12px;
-  row-gap: 8px;
+  gap: 8px 12px;
 }
 .echo-journal__timeline-y-labels {
   position: relative;
@@ -1101,10 +1100,10 @@ body.is-mobile .echo-journal-editor-controls.is-mobile-docked.is-collapsed .echo
 .echo-journal__heatmap-legend-item.is-done .echo-journal__heatmap-legend-swatch { background: var(--interactive-accent); border-color: var(--interactive-accent); }
 .echo-journal__heatmap { display: block; min-width: 0; }
 .echo-journal__contrib-wrap { overflow-x: auto; overscroll-behavior-inline: contain; padding: 4px 2px 6px; -webkit-overflow-scrolling: touch; }
-.echo-journal__contrib-matrix { --echo-contrib-size: 20px; --echo-contrib-gap: 4px; --echo-contrib-radius: 4px; display: grid; grid-template-columns: auto max-content; grid-template-rows: auto auto; column-gap: 8px; row-gap: 6px; align-items: start; width: max-content; }
+.echo-journal__contrib-matrix { --echo-contrib-size: 20px; --echo-contrib-gap: 4px; --echo-contrib-radius: 4px; display: grid; grid-template-columns: auto max-content; grid-template-rows: auto auto; gap: 6px 8px; align-items: start; width: max-content; }
 .echo-journal__contrib-matrix.is-dense { --echo-contrib-size: 14px; --echo-contrib-gap: 3px; --echo-contrib-radius: 3px; }
 .echo-journal__contrib-corner { display: block; }
-.echo-journal__contrib-months { display: grid; grid-template-columns: repeat(var(--echo-contrib-weeks, 1), var(--echo-contrib-size)); column-gap: var(--echo-contrib-gap); align-items: end; min-height: 16px; }
+.echo-journal__contrib-months { display: grid; grid-template-columns: repeat(var(--echo-contrib-weeks, 1), var(--echo-contrib-size)); gap: 0 var(--echo-contrib-gap); align-items: end; min-height: 16px; }
 .echo-journal__contrib-month { grid-row: 1; font-size: 11px; line-height: 1.2; color: var(--text-muted); white-space: nowrap; overflow: visible; font-variant-numeric: tabular-nums; }
 .echo-journal__contrib-weekdays { display: grid; grid-template-rows: repeat(7, var(--echo-contrib-size)); row-gap: var(--echo-contrib-gap); align-items: center; justify-items: end; }
 .echo-journal__contrib-weekday { font-size: 10px; line-height: 1; color: var(--text-faint); white-space: nowrap; }
@@ -1206,7 +1205,7 @@ body.is-mobile .echo-journal-editor-controls.is-mobile-docked.is-collapsed .echo
   .echo-journal__mood-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
   .echo-journal__mood-grid label { width: auto; flex-basis: auto; min-height: 36px; padding: 4px 5px; gap: 4px; font-size: 12px; justify-content: center; }
   .echo-journal__mood-grid label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .echo-journal__mood-grid label:has(input:checked) { padding: 3px 4px; }
+  .echo-journal__mood-grid label.is-checked { padding: 3px 4px; }
   .echo-journal-editor-controls { display: flex; flex-direction: column; max-height: min(62dvh, 560px); overflow: hidden; }
   .echo-journal__editor-header { flex: 0 0 auto; }
   .echo-journal__editor-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; touch-action: pan-y; padding-bottom: 10px; }
@@ -1231,7 +1230,7 @@ body.is-mobile .echo-journal-editor-controls.is-mobile-docked.is-collapsed .echo
   .echo-journal__timeline-range-badge { min-width: 0; min-height: 36px; padding-block: 5px; }
   .echo-journal__timeline-surface { gap: 14px; padding: 0; }
   .echo-journal__timeline-context { flex-direction: column; gap: 4px; }
-  .echo-journal__timeline-stage { grid-template-columns: 48px minmax(0, 1fr) 48px; grid-template-rows: 410px 44px; column-gap: 7px; }
+  .echo-journal__timeline-stage { grid-template-columns: 48px minmax(0, 1fr) 48px; grid-template-rows: 410px 44px; gap: 8px 7px; }
   .echo-journal__timeline-y-labels,
   .echo-journal__timeline-plot { height: 410px; }
   .echo-journal__timeline-y-labels { font-size: 11px; }
@@ -1536,16 +1535,16 @@ body.is-mobile .echo-journal.echo-journal__settings .setting-item-control button
   .echo-journal__settings .setting-item-control {
     min-width: 0;
   }
-  .echo-journal__settings .setting-item:not(.setting-item-heading):has(input:not([type="checkbox"]), select, button) {
+  .echo-journal__settings .setting-item.echo-journal__setting-stacked {
     flex-direction: column;
     align-items: stretch;
   }
-  .echo-journal__settings .setting-item:not(.setting-item-heading):has(input:not([type="checkbox"]), select, button) .setting-item-info {
+  .echo-journal__settings .setting-item.echo-journal__setting-stacked .setting-item-info {
     width: 100%;
     flex: 0 0 auto;
     padding-inline-end: 0;
   }
-  .echo-journal__settings .setting-item:not(.setting-item-heading):has(input:not([type="checkbox"]), select, button) .setting-item-control {
+  .echo-journal__settings .setting-item.echo-journal__setting-stacked .setting-item-control {
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -1574,7 +1573,7 @@ body.is-mobile .echo-journal.echo-journal__settings .setting-item-control button
     width: 100%;
     max-width: 100%;
   }
-  .echo-journal__settings .echo-journal__ai-settings-card .setting-item-control:has(.echo-journal__apikey-toggle) {
+  .echo-journal__settings .echo-journal__ai-settings-card .setting-item-control.echo-journal__apikey-control {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 40px;
     align-items: center;

@@ -169,17 +169,26 @@ export class EditorControlsService {
     moodField.tabIndex = -1;
     moodField.createEl("legend", { text: moodOptional ? t("editor.moodOptional") : t("editor.moodRequired") });
     const moodGrid = moodField.createDiv({ cls: "echo-journal__mood-grid" });
+    const moodItems: Array<{ label: HTMLLabelElement; input: HTMLInputElement }> = [];
+    const syncMoodSelection = (): void => {
+      for (const item of moodItems) {
+        item.label.classList.toggle("is-checked", item.input.checked);
+      }
+    };
     for (const mood of sortedMoods(this.plugin.settings.moodAppearance)) {
       const label = moodGrid.createEl("label");
       const input = label.createEl("input", { type: "radio", attr: { name: `echo-mood-${file.path}`, value: mood.id } });
       input.checked = state.mood === mood.id;
+      moodItems.push({ label, input });
       input.addEventListener("change", () => {
         state.mood = mood.id;
+        syncMoodSelection();
         error.setText("");
         mobileToggle.setText(t("editor.selectedMood", { mood: mood.label }));
       });
       label.createSpan({ text: `${mood.icon} ${mood.label}` });
     }
+    syncMoodSelection();
     const error = body.createDiv({ cls: "echo-journal__field-error", attr: { role: "alert", "aria-live": "assertive" } });
     if (observedDate !== date) {
       error.setText(t("editor.dateConflict", { expected: date, actual: observedDate ?? t("error.missingOrInvalid") }));

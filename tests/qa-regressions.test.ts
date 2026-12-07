@@ -242,7 +242,7 @@ describe("QA regression tests (v0.8.0 real-device fixes)", () => {
 
     // Item 2: mobile settings overflow clip & vertical control stacking
     assert.match(styles, /\.echo-journal\.echo-journal__settings\s*\{[^}]*overflow-x:\s*clip/);
-    assert.match(styles, /\.echo-journal__settings\s+\.setting-item:not\(\.setting-item-heading\):has/);
+    assert.match(styles, /\.echo-journal__settings\s+\.setting-item\.echo-journal__setting-stacked\s*\{/);
   });
 
   it("supports Home calendar week-strip collapse, keeps Echo calendar 1-tap instant switch, and gates mobile Mood Spectrum clicks", () => {
@@ -425,5 +425,27 @@ describe("QA regression tests (v0.8.0 real-device fixes)", () => {
     assert.match(settingsSource, /settings\.deletingHabit/);
     assert.match(modalsSource, /this\.sourceInputEl\.value/);
     assert.match(esbuildConfig, /Generated bundle for the Echo-Journal Obsidian plugin\./);
+  });
+
+  it("enforces Obsidian community directory review compliance (manifest wording, CSS hygiene, strict frontmatter typing, and release attestations)", () => {
+    const manifest = JSON.parse(readFileSync("manifest.json", "utf8")) as { description: string };
+    const styles = readFileSync("styles.css", "utf8");
+    const settingsSource = readFileSync("src/settings/settings-tab.ts", "utf8");
+    const editorControlsSource = readFileSync("src/services/editor-controls.ts", "utf8");
+    const journalServiceSource = readFileSync("src/services/journal-service.ts", "utf8");
+    const eslintConfig = readFileSync("eslint.config.mts", "utf8");
+    const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+
+    assert.doesNotMatch(manifest.description, /\bobsidian\b/i);
+    assert.doesNotMatch(styles, /:has\(/);
+    assert.doesNotMatch(styles, /display:\s*contents\b/);
+    assert.doesNotMatch(styles, /\bcolumn-gap\b/);
+    assert.doesNotMatch(settingsSource, /\.setWarning\(/);
+    assert.match(settingsSource, /syncSettingLayoutClasses\(/);
+    assert.match(settingsSource, /echo-journal__apikey-control/);
+    assert.match(editorControlsSource, /classList\.toggle\("is-checked"/);
+    assert.doesNotMatch(eslintConfig, /@typescript-eslint\/no-unsafe-member-access/);
+    assert.doesNotMatch(journalServiceSource, /processFrontMatter\(file,\s*\(frontmatter\)\s*=>/);
+    assert.match(releaseWorkflow, /actions\/attest-build-provenance@v2/);
   });
 });

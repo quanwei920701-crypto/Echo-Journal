@@ -277,7 +277,7 @@ export class JournalService {
       .map((habit) => habit.habitId);
     const timestamp = now.toISOString();
     let updatedFrontmatter: Record<string, unknown> | null = null;
-    await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+    await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
       if (frontmatter.journal_date !== date) throw new JournalConflictError(t("error.dateConflictBeforeSave"));
       delete frontmatter.journal_draft;
       frontmatter.echo_schema_version = 1;
@@ -302,9 +302,10 @@ export class JournalService {
       else delete frontmatter.habits_recorded_at;
       frontmatter.created_at = typeof frontmatter.created_at === "string" ? frontmatter.created_at : timestamp;
       frontmatter.updated_at = timestamp;
-      frontmatter.backfilled = date < todayLocal(now);
-      if (frontmatter.backfilled && !frontmatter.backfilled_at) frontmatter.backfilled_at = timestamp;
-      updatedFrontmatter = { ...(frontmatter as Record<string, unknown>) };
+      const backfilled = date < todayLocal(now);
+      frontmatter.backfilled = backfilled;
+      if (backfilled && !frontmatter.backfilled_at) frontmatter.backfilled_at = timestamp;
+      updatedFrontmatter = { ...frontmatter };
     });
     if (updatedFrontmatter) this.index.upsertFromFrontmatter(file, updatedFrontmatter);
   }
@@ -495,7 +496,7 @@ export class JournalService {
         }
         const timestamp = now.toISOString();
         let updatedFrontmatter: Record<string, unknown> | null = null;
-        await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+        await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
           const merged = mergeHabitRecord({
             habitsDone: isStringArray(frontmatter.habits_done) ? frontmatter.habits_done : [],
             habitsNotDone: isStringArray(frontmatter.habits_not_done) ? frontmatter.habits_not_done : [],
@@ -515,9 +516,10 @@ export class JournalService {
           frontmatter.habits_recorded_at = timestamp;
           frontmatter.created_at = typeof frontmatter.created_at === "string" ? frontmatter.created_at : timestamp;
           frontmatter.updated_at = timestamp;
-          frontmatter.backfilled = date < today;
-          if (frontmatter.backfilled && !frontmatter.backfilled_at) frontmatter.backfilled_at = timestamp;
-          updatedFrontmatter = { ...(frontmatter as Record<string, unknown>) };
+          const backfilled = date < today;
+          frontmatter.backfilled = backfilled;
+          if (backfilled && !frontmatter.backfilled_at) frontmatter.backfilled_at = timestamp;
+          updatedFrontmatter = { ...frontmatter };
         });
         if (updatedFrontmatter) this.index.upsertFromFrontmatter(file, updatedFrontmatter);
       }
@@ -589,7 +591,7 @@ export class JournalService {
       }
 
       let updatedFrontmatter: Record<string, unknown> | null = null;
-      await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
+      await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
         const { next, changed } = removeHabitFromRecordFields({
           habitsDone: isStringArray(frontmatter.habits_done) ? frontmatter.habits_done : [],
           habitsNotDone: isStringArray(frontmatter.habits_not_done) ? frontmatter.habits_not_done : [],
@@ -605,7 +607,7 @@ export class JournalService {
         if (next.habitsDone.length === 0 && next.habitsNotDone.length === 0) {
           delete frontmatter.habits_recorded_at;
         }
-        updatedFrontmatter = { ...(frontmatter as Record<string, unknown>) };
+        updatedFrontmatter = { ...frontmatter };
       });
       if (updatedFrontmatter) {
         this.index.upsertFromFrontmatter(file, updatedFrontmatter);
