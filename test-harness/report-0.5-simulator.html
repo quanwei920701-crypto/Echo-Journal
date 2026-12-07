@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Echoed Days 0.5 report simulator</title>
+  <link rel="stylesheet" href="../styles.css">
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      --font-interface: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-text: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-ui-smaller: 12px; --font-ui-small: 13px; --font-ui-medium: 15px;
+      --background-primary: #ffffff; --background-primary-alt: #fafafa; --background-secondary: #f2f3f5;
+      --background-modifier-border: #d8dadd; --background-modifier-hover: #e7e9ed;
+      --text-normal: #24262b; --text-muted: #646a73; --text-faint: #949aa3; --text-on-accent: #fff;
+      --interactive-accent: #6f4cc3; --interactive-success: #4b936f; --text-accent: #5e3ca8;
+      --echo-border: var(--background-modifier-border); --echo-surface: var(--background-primary-alt);
+      --echo-radius-sm: 6px; --echo-radius-lg: 12px;
+    }
+    body.theme-dark {
+      --background-primary: #202124; --background-primary-alt: #27282c; --background-secondary: #303136;
+      --background-modifier-border: #45474f; --background-modifier-hover: #393b41;
+      --text-normal: #e8e9ec; --text-muted: #b6bac2; --text-faint: #888d98; --text-on-accent: #fff;
+      --interactive-accent: #9a74e8; --interactive-success: #68aa88; --text-accent: #b998f2;
+    }
+    body.theme-high-contrast {
+      --background-primary: #000; --background-primary-alt: #080808; --background-secondary: #111;
+      --background-modifier-border: #fff; --text-normal: #fff; --text-muted: #f0f0f0; --text-faint: #d0d0d0;
+      --interactive-accent: #ffd400; --text-accent: #ffd400;
+    }
+    html, body { margin: 0; min-height: 100%; background: var(--background-primary); color: var(--text-normal); font-family: var(--font-interface); }
+    body { overflow-x: hidden; }
+    button, input { font: inherit; color: inherit; }
+    button { min-height: 40px; padding: 7px 12px; border: 1px solid var(--background-modifier-border); border-radius: 7px; background: var(--background-secondary); }
+    button[aria-pressed="true"] { border-color: var(--interactive-accent); color: var(--text-accent); }
+    .workspace { width: 100%; min-height: 100vh; }
+    .echo-journal { width: min(100%, 1180px); margin: 0 auto; padding: 28px 24px 64px; }
+    .echo-journal__nav { display: flex; gap: 8px; margin-bottom: 18px; }
+    .echo-journal__page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+    .echo-journal__page-header h1 { margin: 0; font-size: 30px; }
+    .echo-journal__range-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    .sim-note { margin: 0 0 12px; color: var(--text-muted); font-size: 12px; }
+    .echo-journal__error, .echo-journal__empty { padding: 18px; border: 1px solid var(--background-modifier-border); border-radius: 10px; }
+    @media (max-width: 480px) {
+      .echo-journal { padding: 20px 12px 28px; }
+      button { min-height: 44px; }
+      .echo-journal__page-header { align-items: flex-start; flex-direction: column; }
+      .echo-journal__page-header h1 { font-size: 26px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="workspace"><div id="app" class="echo-journal"></div></main>
+  <script>
+    const query = new URLSearchParams(location.search);
+    const page = query.get('page') || 'mood';
+    const lang = query.get('lang') === 'en' ? 'en' : 'zh';
+    const state = query.get('state') || 'device';
+    const theme = ['dark','contrast'].includes(query.get('theme')) ? query.get('theme') : 'light';
+    const compare = query.get('compare') === '1';
+    const preset = ['last7','last30','month','year','custom','single'].includes(query.get('preset')) ? query.get('preset') : 'last30';
+    const customPalette = query.get('palette') === 'mood';
+    document.body.classList.toggle('theme-dark', theme === 'dark' || theme === 'contrast');
+    document.body.classList.toggle('theme-high-contrast', theme === 'contrast');
+    document.body.classList.toggle('is-mobile', innerWidth <= 480);
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    const z = {
+      moodTitle:'心情报告', habitTitle:'习惯统计', habits:'查看习惯统计', mood:'查看心情报告', home:'首页', echo:'回响', settings:'设置',
+      last30:'最近30天', last7:'最近7天', month:'本月', year:'今年', custom:'自定义日期范围', comparePrevious:'对比上一期',
+      coverage:'6 天有日记 · 6 天记录心情', coverageDetail:'日记覆盖率 86% · 心情完整率 100%', radar:'心情分布', currentDate:'当前日期', compareDate:'对比日期',
+      radarScale:max=>`上限 ${max}%`, radarScaleDescription:max=>`雷达图当前显示上限为 ${max}%，数据表仍显示真实占比。`,
+      current:'蓝色＝当前周期', previous:'黄色＝上一周期', columns:['心情','次数','占比'], compareColumns:['心情','本期占比','上期占比','变化'], timeline:'心情波动', recorded:'真实记录', missing:'未记录', bored:'无聊',
+      moods:['兴奋','开心','平静','无聊','低落','紧张','烦躁','愤怒'], summary:'当前周期共有 6 条有效心情记录，分布在 3 类；占比最高的是紧张（50%）。', compareSummary:'占比变化只在双方样本充足时描述。', sparse:'当前记录较少，先显示已有心情的分布点；记录增加后将形成完整雷达图。',
+      method:'查看计算依据', method2:'统计方式说明', empty:'该范围内暂无可生成心情报告的记录。', insufficient:'当前周期记录', insufficientText:'当前数据按真实占比显示。',
+      error:'暂时无法生成心情报告。', retry:'重试', allHabits:'全部习惯 · 最新创建优先', backfill:'补打卡', active:'使用中', archived:'已归档',
+      rate:'完成率 71%', metric:'本期：已打卡 5 天 · 未打卡 2 天 · 有效 7 天', prevMetric:'上期：已打卡 4 天 · 未打卡 3 天 · 有效 7 天',
+      weekday:'星期分布', calculation:'查看计算依据', done:'已打卡', notDone:'未打卡', noCell:'不在统计范围', noJournal:'当天没有写日记',
+      habitNames:['晨间散步','阅读二十分钟','很长的中文习惯名称用于验证自动换行','喝水','拉伸'], habitSummary:'本期完成率 71%，上一等长周期 57%（+14 pp）。'
+    };
+    const e = {
+      moodTitle:'Mood report', habitTitle:'Habit statistics', habits:'View habit statistics', mood:'View mood report', home:'Home', echo:'Echoes', settings:'Settings',
+      last30:'Last 30 days', last7:'Last 7 days', month:'This month', year:'This year', custom:'Custom range', comparePrevious:'Compare previous period',
+      coverage:'6 journal days · 6 with mood', coverageDetail:'Journal coverage 86% · Mood completeness 100%', radar:'Mood distribution', currentDate:'Current period', compareDate:'Comparison period',
+      radarScale:max=>`Max ${max}%`, radarScaleDescription:max=>`The radar chart's current display maximum is ${max}%. The data table still shows true percentages.`,
+      current:'Blue = current period', previous:'Yellow = previous period', columns:['Mood','Count','Share'], compareColumns:['Mood','Current share','Previous share','Change'], timeline:'Mood fluctuation', recorded:'Recorded', missing:'Not recorded', bored:'Bored',
+      moods:['Excited','Happy','Calm','Bored','Low','Tense','Irritated','Angry'], summary:'This period contains 6 valid mood records across 3 categories. Tense has the largest share (50%).', compareSummary:'Share changes are described only when both periods have enough records.', sparse:'There are only a few records so far. Existing moods are shown as points; a complete radar will form as records are added.',
+      method:'View calculation basis', method2:'Statistical method', empty:'There are no journal records available for this report range.', insufficient:'Current-period notes', insufficientText:'Current data is shown at its true share.',
+      error:'The mood report is temporarily unavailable.', retry:'Retry', allHabits:'All habits · newest created first', backfill:'Edit history', active:'Active', archived:'Archived',
+      rate:'Completion rate 71%', metric:'This period: 5 done · 2 not done · 7 effective days', prevMetric:'Previous period: 4 done · 3 not done · 7 effective days',
+      weekday:'Weekday distribution', calculation:'View calculation basis', done:'Checked in', notDone:'Not checked in', noCell:'Outside statistical range', noJournal:'No journal entry for that day',
+      habitNames:['Morning walk','Read for twenty minutes','A deliberately long English habit name for wrapping validation','Drink water','Stretching'], habitSummary:'Completion was 71% in this period and 57% in the preceding equal-length period (+14 pp).'
+    };
+    const s = lang === 'zh' ? z : e;
+    const ranges = {
+      last7:['2026-09-17','2026-09-23'], last30:['2026-08-25','2026-09-23'], month:['2026-09-01','2026-09-23'],
+      year:['2026-01-01','2026-09-23'], custom:['2025-12-20','2026-01-08'], single:['2026-09-23','2026-09-23']
+    };
+    const selectedRange=ranges[preset], toDate=value=>new Date(`${value}T00:00:00Z`), iso=date=>date.toISOString().slice(0,10);
+    const rangeDates=[]; for(let date=toDate(selectedRange[0]);date<=toDate(selectedRange[1]);date=new Date(date.getTime()+86400000)) rangeDates.push(iso(date));
+    const rangeText=`${selectedRange[0]} — ${selectedRange[1]}`;
+    const previousEnd=new Date(toDate(selectedRange[0]).getTime()-86400000), previousStart=new Date(previousEnd.getTime()-(rangeDates.length-1)*86400000);
+    const dot=value=>value.replaceAll('-','.');
+    const presetText={last7:s.last7,last30:s.last30,month:s.month,year:s.year,custom:s.custom,single:s.custom}[preset];
+    const app = document.getElementById('app');
+    const nav = `<nav class="echo-journal__nav"><button>${s.home}</button><button>${s.echo}</button><button>${s.moodTitle}</button><button>${s.settings}</button></nav>`;
+    const controls = `<div class="echo-journal__range-controls"><button aria-pressed="${preset==='last30'}">${s.last30}</button><button aria-pressed="${preset==='last7'}">${s.last7}</button><button aria-pressed="${preset==='month'}">${s.month}</button><button aria-pressed="${preset==='year'}">${s.year}</button><button aria-pressed="${preset==='custom'||preset==='single'}">${s.custom}</button></div>`;
+    const toolbar = `<div class="echo-journal__report-toolbar">${controls}</div>`;
+    const note = `<p class="sim-note">Simulator · Echoed Days 0.5.0-rc6 · ${theme} · ${lang} · innerWidth <span id="width"></span></p>`;
+    function fixture() {
+      if(state==='single') return [0,0,8,0,0,0,0,0];
+      if(state==='insufficient') return [0,1,2,0,0,1,0,0];
+      if(state==='eight') return [1,1,1,1,1,1,1,1];
+      if(state==='max16') return [1,1,1,1,1,1,0,0];
+      if(state==='max33') return [2,1,1,1,1,0,0,0];
+      if(state==='max50'||state==='compare67') return [0,1,2,0,0,3,0,0];
+      if(state==='max67') return [2,1,0,0,0,0,0,0];
+      if(state==='max100') return [1,0,0,0,0,0,0,0];
+      return [0,1,2,0,0,3,0,0];
+    }
+    function radar(values, old) {
+      const total=values.reduce((a,b)=>a+b,0), percentages=values.map(v=>total?Math.round(v/total*1000)/10:0);
+      const oldTotal=old.reduce((a,b)=>a+b,0), oldPercent=old.map(v=>oldTotal?Math.round(v/oldTotal*1000)/10:0);
+      const sparse=total<5||values.filter(v=>v>0).length<3, oldSparse=oldTotal<5||old.filter(v=>v>0).length<3;
+      const maximum=Math.max(0,...percentages,...(compare?oldPercent:[]));
+      const displayMax=maximum===0?100:maximum<=25?25:maximum<=50?50:maximum<=75?75:100;
+      const light=['#f6f1e5','#eceee9','#e3e7e8','#dddfe5','#d2d5de','#c7bfce','#bba6a9','#eee8e3'];
+      const dark=['#53482e','#3d493c','#354043','#323743','#303445','#3c2e42','#3d2325','#51402e'];
+      const colors=theme==='light'?light:dark, c=220, r=150, lr=160;
+      const p=(i,v=displayMax,rr=r)=>{const a=-Math.PI/2+i*Math.PI/4,q=rr*Math.max(0,Math.min(v,displayMax))/displayMax;return [c+Math.cos(a)*q,c+Math.sin(a)*q];};
+      const poly=a=>a.map((v,i)=>p(i,v).join(',')).join(' ');
+      let svg=`<svg viewBox="0 0 440 440" role="img" aria-label="${s.radar}" data-radar-display-max="${displayMax}" data-current-values="${percentages.join(',')}" data-previous-values="${compare?oldPercent.join(','):''}" class="${customPalette?'is-custom-palette':''}"><desc>${s.radarScaleDescription(displayMax)}</desc>`;
+      colors.forEach((color,i)=>{svg+=`<polygon points="220,220 ${p(i).join(',')} ${p((i+1)%8).join(',')}" fill="${color}" class="echo-journal__radar-sector"/>`;});
+      [.25,.5,.75,1].forEach(fraction=>{svg+=`<polygon points="${poly(Array(8).fill(displayMax*fraction))}" class="echo-journal__radar-grid"/>`;});
+      for(let i=0;i<8;i++) svg+=`<line x1="220" y1="220" x2="${p(i)[0]}" y2="${p(i)[1]}" class="echo-journal__radar-axis"/>`;
+      const series=(arr,isSparse,period)=>{if(!isSparse)return `<polygon points="${poly(arr)}" class="echo-journal__radar-period is-${period}"/>`;return arr.map((v,i)=>v?`<line x1="220" y1="220" x2="${p(i,v)[0]}" y2="${p(i,v)[1]}" class="echo-journal__radar-sparse-line is-${period}"/><circle cx="${p(i,v)[0]}" cy="${p(i,v)[1]}" r="4" class="echo-journal__radar-point is-${period}"/>`:'').join('');};
+      if(compare) svg+=series(oldPercent,oldSparse,'previous'); svg+=series(percentages,sparse,'current')+'</svg>';
+      const names=state==='long'?(lang==='zh'?['非常兴奋期待','特别开心满足','安静平和放松','有一点无聊','低落但可记录','紧张与焦虑','烦躁不耐烦','愤怒和生气']:['Extremely excited','Deeply happy','Calm and peaceful','Rather bored','Feeling low','Tense or anxious','Very irritated','Angry feelings']):s.moods;
+      const labels=names.map((m,i)=>{const [x,y]=p(i,displayMax,lr),side=i===0?'top':i===4?'bottom':i<4?'right':'left';return `<span class="echo-journal__radar-label is-${side}" style="--echo-radar-label-x:${x/4.4}%;--echo-radar-label-y:${y/4.4}%">${m}</span>`;}).join('');
+      return {chart:`<div class="echo-journal__radar-chart">${svg}<span class="echo-journal__radar-scale">${s.radarScale(displayMax)}</span>${labels}</div>`,percentages,oldPercent,displayMax,sparse,names};
+    }
+    let timelineValues=[];
+    function timeline() {
+      const palette=['#d78336','#b9972f','#4f8c73','#7d8791','#637591','#806ba8','#be6748','#a94f52'];
+      const base=[null,1,null,2,1,null,0,-1,null,-2,-1,1,2,null,3,2,1,null,0,-1,-3,null,-4,-2,null,1,2,null,0,1];
+      const values=state==='empty'?Array(rangeDates.length).fill(null):rangeDates.map((_,i)=>base[i%base.length]);
+      if(state==='single') values.fill(null), values[values.length-1]=1;
+      timelineValues=values;
+      const position=i=>values.length<=1?50:i/(values.length-1)*100;
+      const point=values.map((v,i)=>({x:position(i),y:(3-(v??0))*10,v}));
+      let path=`M ${point[0].x} ${point[0].y}`;
+      for(let i=1;i<point.length;i++){const a=point[i-1],b=point[i],d=(b.x-a.x)/3;path+=` C ${a.x+d} ${a.y} ${b.x-d} ${b.y} ${b.x} ${b.y}`;}
+      const area=`${path} L ${point.at(-1).x} 30 L ${point[0].x} 30 Z`;
+      const clipId='sim-timeline-area';
+      let svg=`<svg viewBox="0 0 100 70" preserveAspectRatio="none" role="img" tabindex="0" aria-label="${selectedRange[0]} ${selectedRange[1]} ${rangeDates.length}" data-timeline-points="${rangeDates.length}"><defs><clipPath id="${clipId}"><path d="${area}"/></clipPath></defs>`;
+      for(let level=0;level<8;level++) svg+=`<line x1="0" x2="100" y1="${level*10}" y2="${level*10}" class="echo-journal__timeline-grid ${level===3?'is-zero':''}"/>`;
+      svg+='<g class="echo-journal__timeline-date-grid"></g>';
+      svg+=`<g class="echo-journal__timeline-area" clip-path="url(#${clipId})">${palette.map((c,i)=>`<rect x="0" y="${i*10}" width="100" height="10" fill="${c}" class="echo-journal__timeline-band"/>`).join('')}</g><path d="${path}" class="echo-journal__timeline-curve is-weak"/>`;
+      for(let i=0;i<values.length-1;i++) if(values[i]!=null&&values[i+1]!=null){const a=point[i],b=point[i+1],d=(b.x-a.x)/3;svg+=`<path d="M ${a.x} ${a.y} C ${a.x+d} ${a.y} ${b.x-d} ${b.y} ${b.x} ${b.y}" class="echo-journal__timeline-curve is-recorded"/>`;}
+      svg+='</svg>';
+      const markers=point.map((p,i)=>p.v==null?'':`<span class="echo-journal__timeline-point is-recorded" data-index="${i}" style="--echo-timeline-x:${p.x}%;--echo-timeline-y:${p.y/70*100}%;--echo-timeline-color:${palette[3-p.v]}"></span>`).join('');
+      const timelineMoodNames=state==='long'?(lang==='zh'?['非常兴奋期待','特别开心满足','安静平和放松','有一点无聊','低落但可记录','紧张与焦虑','烦躁不耐烦','愤怒和生气']:['Extremely excited','Deeply happy','Calm and peaceful','Rather bored','Feeling low','Tense or anxious','Very irritated','Angry feelings']):s.moods;
+      const yLabels=timelineMoodNames.map((m,i)=>`<span style="--echo-timeline-y:${i/7*100}%">${m}</span>`).join('');
+      const accessible=values.map((value,index)=>`<li>${rangeDates[index]} · ${value==null?s.missing:value===0?s.bored:s.recorded}</li>`).join('');
+      return `<article class="echo-journal__timeline-card"><div class="echo-journal__timeline-header"><div><h2>${s.timeline}</h2></div><span class="echo-journal__timeline-range-badge">${presetText}</span></div><div class="echo-journal__timeline-surface"><div class="echo-journal__timeline-context"><strong>${selectedRange[0].slice(5).replace('-','/')}—${selectedRange[1].slice(5).replace('-','/')}</strong></div><div class="echo-journal__timeline-stage"><div class="echo-journal__timeline-y-labels">${yLabels}</div><div class="echo-journal__timeline-plot"><div class="echo-journal__timeline-plot-inner">${svg}<div class="echo-journal__timeline-points">${markers}<span class="echo-journal__timeline-point is-missing is-focus-proxy" hidden></span></div></div><div class="echo-journal__timeline-tooltip" role="status" hidden></div></div><div class="echo-journal__timeline-balance" aria-hidden="true"></div><div class="echo-journal__timeline-date-labels ${values.length===1?'is-single':''}"></div></div><ol class="echo-journal__sr-only">${accessible}</ol></div></article>`;
+    }
+    function moodPage() {
+      let body=note+nav+`<header class="echo-journal__page-header"><h1>${s.moodTitle}</h1><button>${s.habits}</button></header><section class="echo-journal__report echo-journal__report-v5">${toolbar}`;
+      if(state==='loading') return body+'<div class="echo-journal__report-loading"><div class="echo-journal__skeleton"></div><div class="echo-journal__skeleton"></div><div class="echo-journal__skeleton"></div></div></section>';
+      if(state==='error') return body+`<div class="echo-journal__error" role="alert"><p>${s.error}</p><button>${s.retry}</button></div></section>`;
+      const values=state==='empty'?Array(8).fill(0):fixture(), old=state==='compare67'?[2,1,0,0,0,0,0,0]:[1,1,1,1,1,1,0,0], graph=radar(values,old);
+      body+=`<p class="echo-journal__report-range">${rangeText}</p><article class="echo-journal__report-panel echo-journal__coverage"><strong>${state==='empty'?'0 · 0':s.coverage}</strong><span>${state==='empty'?'0% · —':s.coverageDetail}</span></article>${timeline()}`;
+      if(state==='empty') return body+`<div class="echo-journal__empty"><p>${s.empty}</p></div></section>`;
+      const headers=compare?s.compareColumns:s.columns;
+      const rows=graph.names.map((m,i)=>{
+        const delta=Math.round((graph.percentages[i]-graph.oldPercent[i])*10)/10;
+        const deltaText=`${delta>0?'+':''}${delta}%`;
+        return `<tr class="${values[i]===0?'is-zero':''}"><th><span class="echo-journal__radar-table-swatch" style="--echo-mood-color:#${['d78336','b9972f','4f8c73','7d8791','637591','806ba8','be6748','a94f52'][i]}"></span><span>${m}</span></th><td>${compare?`${graph.percentages[i]}%`:values[i]}</td>${compare?`<td>${graph.oldPercent[i]}%</td><td>${deltaText}</td>`:`<td>${graph.percentages[i]}%</td>`}</tr>`;
+      }).join('');
+      const radarRange=compare?`${s.currentDate} ${dot(selectedRange[0])} - ${dot(selectedRange[1])} · ${s.compareDate} ${dot(iso(previousStart))} - ${dot(iso(previousEnd))}`:`${s.currentDate} ${dot(selectedRange[0])} - ${dot(selectedRange[1])}`;
+      body+=`<article class="echo-journal__report-panel echo-journal__radar-card"><div class="echo-journal__radar-heading"><div><h2>${s.radar}</h2><p class="echo-journal__muted">${radarRange}</p></div><label class="echo-journal__compare-toggle"><input type="checkbox" ${compare?'checked':''}><span>${s.comparePrevious}</span></label></div><div class="echo-journal__radar-layout">${graph.chart}<div class="echo-journal__radar-data"><div class="echo-journal__radar-legend"><span class="is-current ${graph.sparse?'is-sparse':''}">${s.current}</span>${compare?`<span class="is-previous">${s.previous}</span>`:''}</div><table class="echo-journal__radar-table ${compare?'is-comparison':''}"><thead><tr>${headers.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></div>${graph.sparse?`<p class="echo-journal__sparse-note">${s.sparse}</p>`:''}</article>`;
+      body+=`<article class="echo-journal__report-panel echo-journal__prose"><h2>${s.insufficient}</h2><p>${state==='device'?s.summary:s.insufficientText}</p>${compare?`<p>${s.compareSummary}</p>`:''}</article><details class="echo-journal__report-panel echo-journal__report-details"><summary>${s.method}</summary></details><details class="echo-journal__report-panel echo-journal__report-details"><summary>${s.method2}</summary></details></section>`;
+      return body;
+    }
+    function heatmap(name, archived, index) {
+      let cells=''; for(let day=1;day<=31;day++){ const no=day<3 || (archived&&day>22) || day>23; const st=no?'is-no-cell':((day+index)%3===0?'is-done':'is-not_done'); const tag=no?'span':'button'; cells+=`<${tag} class="echo-journal__heatmap-day ${st}" ${no?'role="gridcell"':'type="button" role="gridcell"'} aria-label="${name}, 2026-09-${String(day).padStart(2,'0')}"><span class="echo-journal__heatmap-date">${day}</span></${tag}>`; }
+      return `<article class="echo-journal__report-panel echo-journal__habit-card" style="--echo-habit-color:${['#4b8f75','#4876c7','#a06cc2','#c27642','#4a9aa2'][index%5]}"><div class="echo-journal__habit-card-header"><div class="echo-journal__habit-identity"><span class="echo-journal__habit-color"></span><h2>${name}</h2></div><div class="echo-journal__habit-card-actions"><span class="echo-journal__habit-state is-${archived?'archived':'active'}">${archived?s.archived:s.active}</span><button>${s.backfill}</button></div></div><div class="echo-journal__habit-metric-grid"><div><strong>${s.rate}</strong><span>${s.metric}</span></div><div><strong>${s.previous}</strong><span>${s.prevMetric}</span></div></div><details class="echo-journal__weekday-details"><summary>${s.weekday}</summary></details><div class="echo-journal__heatmap"><div class="echo-journal__heatmap-month"><h3>${lang==='zh'?'2026年9月':'September 2026'}</h3><div class="echo-journal__heatmap-grid echo-journal__heatmap-grid-v5" role="grid">${cells}</div></div></div><p class="echo-journal__habit-analysis">${s.habitSummary}</p><details class="echo-journal__report-details"><summary>${s.calculation}</summary></details></article>`;
+    }
+    function habitPage() {
+      let body=note+nav+`<header class="echo-journal__page-header"><div><h1>${s.habitTitle}</h1><p>${s.allHabits}</p></div><button>${s.mood}</button></header><section class="echo-journal__habit-stats echo-journal__habit-stats-v5">${controls}`;
+      if(state==='loading') return body+'<div class="echo-journal__report-loading"><div class="echo-journal__skeleton"></div><div class="echo-journal__skeleton"></div><div class="echo-journal__skeleton"></div></div></section>';
+      if(state==='error') return body+`<div class="echo-journal__error" role="alert"><p>${lang==='zh'?'暂时无法加载习惯统计。':'Habit statistics are temporarily unavailable.'}</p><button>${s.retry}</button></div></section>`;
+      const count=state==='five'?5:2;
+      body+=`<div class="echo-journal__heatmap-legend echo-journal__heatmap-legend--page"><span class="echo-journal__heatmap-legend-item is-done"><span class="echo-journal__heatmap-legend-swatch"></span>${s.done}</span><span class="echo-journal__heatmap-legend-item is-not-done"><span class="echo-journal__heatmap-legend-swatch"></span>${s.notDone}</span><span class="echo-journal__heatmap-legend-item is-no-cell"><span class="echo-journal__heatmap-legend-swatch"></span>${s.noCell}</span></div><div class="echo-journal__habit-cards">`;
+      for(let i=0;i<count;i++) body+=heatmap(s.habitNames[i], state==='archived'||(state==='five'&&i===4), i);
+      return body+'</div></section>';
+    }
+    app.innerHTML = page === 'habit' ? habitPage() : moodPage();
+    document.getElementById('width').textContent = String(innerWidth);
+    const timelineSvg=document.querySelector('.echo-journal__timeline-card svg');
+    if(timelineSvg){
+      const card=document.querySelector('.echo-journal__timeline-card'),tooltip=document.querySelector('.echo-journal__timeline-tooltip');
+      const hit=document.querySelector('.echo-journal__timeline-plot-inner'),points=document.querySelector('.echo-journal__timeline-points');
+      const focusMarker=points.querySelector('.is-focus-proxy'),dateGrid=timelineSvg.querySelector('.echo-journal__timeline-date-grid');
+      const dateRow=document.querySelector('.echo-journal__timeline-date-labels');
+      const timelinePosition=index=>rangeDates.length<=1?50:index/(rangeDates.length-1)*100;
+      const markerStyle=index=>`--echo-timeline-x:${timelinePosition(index)}%;--echo-timeline-y:${(3-(timelineValues[index]??0))/7*100}%`;
+      const sample=(count,max)=>{if(count<=0||max<=0)return[];if(count===1||max===1)return[0];const n=Math.min(count,max),set=new Set();for(let i=0;i<n;i++)set.add(Math.round(i*(count-1)/(n-1)));return[...set];};
+      let active=-1,density='dense',observerUpdates=0;
+      const hideFocus=()=>{focusMarker.hidden=true;focusMarker.classList.remove('is-active');focusMarker.removeAttribute('data-index');};
+      const syncActive=()=>{
+        points.querySelectorAll('.is-active').forEach(node=>node.classList.remove('is-active'));
+        if(active<0){hideFocus();return;}
+        const persistent=points.querySelector(`[data-index="${active}"]:not(.is-focus-proxy)`);
+        if(persistent){persistent.classList.add('is-active');hideFocus();}
+        else if(timelineValues[active]==null&&density==='dense'){
+          focusMarker.setAttribute('style',markerStyle(active));focusMarker.dataset.index=String(active);focusMarker.hidden=false;focusMarker.classList.add('is-active');
+        }
+      };
+      const syncDensity=width=>{
+        const spacing=rangeDates.length<=1?Infinity:width/(rangeDates.length-1);
+        density=spacing>=10?'roomy':'dense';card.classList.toggle('is-roomy',density==='roomy');card.classList.toggle('is-dense',density==='dense');
+        timelineSvg.dataset.timelineDensity=density;timelineSvg.dataset.pointSpacing=Number.isFinite(spacing)?spacing.toFixed(2):'Infinity';
+        points.querySelectorAll('.is-persistent-missing').forEach(node=>node.remove());
+        if(density==='roomy') timelineValues.forEach((value,index)=>{if(value==null){const marker=document.createElement('span');marker.className='echo-journal__timeline-point is-missing is-persistent-missing';marker.dataset.index=String(index);marker.setAttribute('style',markerStyle(index));points.insertBefore(marker,focusMarker);}});
+        timelineSvg.dataset.visualPointCount=String(points.querySelectorAll('.is-recorded,.is-persistent-missing').length);syncActive();
+      };
+      const updateAxis=width=>{
+        dateGrid.replaceChildren();dateRow.replaceChildren();
+        const crossYear=rangeDates[0].slice(0,4)!==rangeDates.at(-1).slice(0,4),useMonths=preset==='year'||(preset==='custom'&&(crossYear||rangeDates.length>=90));
+        let ticks=[];
+        if(useMonths){
+          const groups=[];rangeDates.forEach((date,index)=>{const key=date.slice(0,7),last=groups.at(-1);if(!last||last.key!==key)groups.push({key,first:index,last:index});else last.last=index;});
+          const max=crossYear?Math.max(2,Math.min(12,Math.floor(width/64))):12;
+          ticks=sample(groups.length,max).map(groupIndex=>{const group=groups[groupIndex],index=Math.round((group.first+group.last)/2);return {index,mode:crossYear?'year-month':'month'};});
+        }else{
+          const max=Math.max(2,Math.min(7,Math.floor(width/54)));ticks=sample(rangeDates.length,max).map(index=>({index,mode:'date'}));
+        }
+        ticks.forEach((tick,tickOrder)=>{
+          const x=timelinePosition(tick.index),line=document.createElementNS('http://www.w3.org/2000/svg','line');line.setAttribute('x1',x);line.setAttribute('x2',x);line.setAttribute('y1','0');line.setAttribute('y2','70');line.setAttribute('class','echo-journal__timeline-date-line is-major');dateGrid.append(line);
+          const date=rangeDates[tick.index],label=document.createElement('span');
+          label.textContent=tick.mode==='date'?date.slice(5).replace('-','.'):tick.mode==='year-month'?date.slice(0,7).replace('-','.'):(lang==='zh'?`${Number(date.slice(5,7))}月`:new Intl.DateTimeFormat('en',{month:'short'}).format(new Date(`${date}T12:00:00`)));
+          label.classList.toggle('is-staggered',useMonths&&width<480&&tickOrder%2===1);
+          label.style.setProperty('--echo-timeline-x',`${x}%`);dateRow.append(label);
+        });
+        timelineSvg.dataset.tickMode=ticks[0]?.mode||'date';timelineSvg.dataset.tickCount=String(ticks.length);
+      };
+      const updateLayout=width=>{observerUpdates++;timelineSvg.dataset.observerUpdates=String(observerUpdates);syncDensity(width);updateAxis(width);};
+      const deactivate=()=>{active=-1;tooltip.hidden=true;syncActive();};
+      const activate=index=>{active=Math.max(0,Math.min(rangeDates.length-1,index));timelineSvg.dataset.activeIndex=String(active);syncActive();tooltip.hidden=false;const value=timelineValues[active];tooltip.textContent=`${rangeDates[active]} · ${value==null?s.missing:value===0?s.bored:s.recorded}`;tooltip.style.left=`${timelinePosition(active)}%`;tooltip.style.top='52px';};
+      timelineSvg.addEventListener('focus',()=>activate(active<0?rangeDates.length-1:active));
+      timelineSvg.addEventListener('blur',deactivate);
+      timelineSvg.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();activate(event.key==='Home'?0:event.key==='End'?rangeDates.length-1:(active<0?rangeDates.length-1:active)+(event.key==='ArrowLeft'?-1:1));});
+      const hitTest=event=>{const rect=hit.getBoundingClientRect();activate(Math.round(Math.max(0,Math.min(rect.width,event.clientX-rect.left))/rect.width*(rangeDates.length-1)));};
+      hit.addEventListener('pointermove',hitTest);hit.addEventListener('click',hitTest);hit.addEventListener('pointerleave',()=>{if(document.activeElement!==timelineSvg)deactivate();});
+      updateLayout(hit.clientWidth);
+      const timelineObserver=new ResizeObserver(entries=>updateLayout(entries[0]?.contentRect.width||hit.clientWidth));timelineObserver.observe(hit);
+    }
+  </script>
+</body>
+</html>

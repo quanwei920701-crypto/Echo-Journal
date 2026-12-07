@@ -1,0 +1,39 @@
+{
+  "name": "echo-journal-plugin",
+  "version": "1.0.0",
+  "description": "A private Markdown journal that resurfaces meaningful days through dates, moods, habits, and explainable echoes.",
+  "author": "Fishstory",
+  "main": "main.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "typecheck": "tsc --noEmit --skipLibCheck",
+    "build": "npm run typecheck && node esbuild.config.mjs production",
+    "lint": "eslint .",
+    "test": "node scripts/test.mjs",
+    "test:mobile": "playwright test --config=playwright.mobile.config.mjs",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "check:release": "node scripts/release-check.mjs",
+    "verify": "npm run typecheck && npm run lint && npm run check:i18n && npm test && npm run build",
+    "package": "node scripts/package.mjs"
+  },
+  "keywords": [
+    "obsidian",
+    "journal",
+    "diary"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "^9.39.4",
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.15.17",
+    "esbuild": "0.25.5",
+    "eslint": "^9.39.4",
+    "eslint-plugin-obsidianmd": "^0.4.0",
+    "globals": "^17.6.1",
+    "jiti": "^2.6.1",
+    "obsidian": "latest",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.59.1"
+  }
+}

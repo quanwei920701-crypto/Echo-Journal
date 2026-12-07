@@ -1,0 +1,9 @@
+{
+  "id": "echo-journal",
+  "name": "Echo-Journal",
+  "version": "1.0.0",
+  "minAppVersion": "1.7.2",
+  "description": "A private Markdown journal for Obsidian that connects your days through moods, micro-habits, and explainable offline or optional AI echoes.",
+  "author": "Fishstory",
+  "isDesktopOnly": false
+}
