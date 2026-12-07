@@ -1,0 +1,136 @@
+name: Release Echo-Journal
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version tag without 'v' prefix (defaults to manifest.json version, e.g. 1.0.1)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, verify, and create draft release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Validate version and tag
+        id: version
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          MANIFEST_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')).version")"
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            TAG="$REF_NAME"
+          else
+            TAG="${INPUT_TAG:-$MANIFEST_VERSION}"
+          fi
+
+          if [[ ! "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid Obsidian plugin version tag '$TAG'. Expected SemVer without a 'v' prefix (for example: 1.0.1)."
+            exit 1
+          fi
+
+          if [[ "$TAG" != "$MANIFEST_VERSION" ]]; then
+            echo "::error::Tag '$TAG' does not match manifest.json version '$MANIFEST_VERSION'. Update manifest.json, package.json, and versions.json first."
+            exit 1
+          fi
+
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Validated release version: $TAG (prerelease=$PRERELEASE)"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full verification
+        run: npm run verify
+
+      - name: Package and validate release bundle
+        run: |
+          npm run package
+          npm run check:release
+
+      - name: Create draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          EXISTING_STATE="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate --jq "[.[] | select(.tag_name == \"${TAG}\")][0] | if . == null then \"none\" elif .draft then \"draft:\(.id)\" else \"published\" end")"
+
+          if [[ "$EXISTING_STATE" == "published" ]]; then
+            echo "::error::Release '${TAG}' is already published. Bump the version in manifest.json, package.json, and versions.json before releasing again."
+            exit 1
+          fi
+
+          if [[ "$EXISTING_STATE" == draft:* ]]; then
+            DRAFT_ID="${EXISTING_STATE#draft:}"
+            echo "Replacing existing draft release (id=${DRAFT_ID}) for tag ${TAG}..."
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${DRAFT_ID}"
+          fi
+
+          ARGS=(
+            "$TAG"
+            dist/echo-journal/main.js
+            dist/echo-journal/manifest.json
+            dist/echo-journal/styles.css
+            --draft
+            --title "Echo-Journal ${TAG}"
+            --generate-notes
+          )
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            ARGS+=(--target "$TARGET_SHA")
+          fi
+
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            ARGS+=(--prerelease)
+          fi
+
+          RELEASE_URL="$(gh release create "${ARGS[@]}")"
+          echo "Draft release ready: ${RELEASE_URL}"
+
+          {
+            echo "## Echo-Journal ${TAG} Draft Release Ready"
+            echo ""
+            echo "- Uploaded assets: \`main.js\`, \`manifest.json\`, \`styles.css\`"
+            echo "- Review and click **Publish release** at: ${RELEASE_URL}"
+          } >> "$GITHUB_STEP_SUMMARY"
