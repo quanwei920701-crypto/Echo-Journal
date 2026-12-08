@@ -2,9 +2,25 @@
 
 [简体中文](README.zh-CN.md)
 
-**Echo-Journal** is a private, Markdown-first journaling plugin for Obsidian on desktop and mobile. Every entry lives as standard Markdown right inside your Vault—while Echo-Journal brings together **daily writing, mood tracking, micro-habits, and meaningful echoes from your past** in one calm workspace.
+**Echo-Journal** is a private, Markdown-first journaling plugin for Obsidian on desktop and mobile. Every entry lives as standard Markdown right inside your Vault—while Echo-Journal brings together **journaling, mood insights, micro-habits, and meaningful echoes from your past** in one calm workspace.
 
-> **Recommended for the best experience:** Echo-Journal works **100% offline out of the box**, and **connecting your own AI model (or local Ollama)** unlocks its richest capabilities—semantic echoes that surface hidden connections across years, plus on-demand mood and habit reflections. Every AI feature can be toggled independently, and your original Markdown notes are never modified.
+> **Recommended for the best experience:** Echo-Journal works **100% offline out of the box**, and **connecting your own AI model (or local Ollama)** unlocks **AI Semantic Echoes** with concise **Echo threads**, plus on-demand **AI Mood Reflections** and **AI Habit Reflections**. Every AI feature can be toggled independently, and your original Markdown notes are never modified.
+
+---
+
+## See It in Action
+
+### Write Today. Hear Your Own Voice Echo Back
+
+No need to manually tag every entry. Once you've been writing for a while, **AI Semantic Echoes** (via your own API key or local **Ollama**) can read the emotion and situation behind your words—resurfacing past moments when you felt the same way, complete with a one-line **Echo thread** and direct quote.
+
+![Echo-Journal AI semantic echoes demo](assets/echo-journal-demo-1-echoes-en.gif)
+
+### Continuous Mood Spectrum & 3-State Micro-Habits
+
+Click any mood share to filter your Continuous Mood Spectrum in real time, then inspect *Full*, *Minimal step*, and *Skipped* days across a multi-month contribution matrix—clicking any cell to preview that day's journal context.
+
+![Echo-Journal mood spectrum and habit matrix demo](assets/echo-journal-demo-2-mood-habits-en.gif)
 
 ---
 
@@ -16,36 +32,36 @@
 - **Low-friction writing**: Backfill past dates safely, toggle lightweight daily reflection prompts, or save entries without picking a mood whenever you just want to write.
 
 ### 2. Echoes — Let Past Days Answer Back
-- **On this day**: Revisit entries written on the same calendar date across previous years.
-- **Connected echoes**: Automatically surface past days linked by shared tags, wiki-links, recurring topics, or similar moods—with clear reasons explaining why each echo appeared.
-- **AI Semantic Echoes *(Recommended)***: Go beyond literal keywords to uncover emotional and situational resonance across your entire journal, paired with a concise connecting cue.
+- **AI Semantic Echoes *(Recommended)***: Go beyond literal keywords without manual tags—capturing emotional and situational resonance across past entries, paired with a one-line **Echo thread** and direct quote.
+- **Connected echoes *(Offline)***: Automatically surfaces past days linked by shared tags, wiki-links, recurring topics, or similar moods—with clear reasons explaining why each echo appeared.
+- **On this day *(Offline)***: Revisit entries written on the same calendar date across previous years as your archive grows.
 
 ### 3. Mood Insights
 - **Continuous Mood Spectrum**: Visualize your emotional flow over any timeframe (*Last 7 days*, *Last 30 days*, *This month*, *This year*, or *Custom range*) as an unbroken color gradient.
-- **Interactive Breakdown & Local Patterns**: Filter the spectrum by any of the 8 customizable mood categories, spot habit–mood correlations, and review notable mood shifts.
+- **Interactive Breakdown & Local Patterns**: Filter the spectrum across 8 customizable mood categories, spot habit–mood correlations, and review notable mood shifts.
 - **AI Mood Reflections *(Recommended)***: Generate a thoughtful summary of your emotional arc, what lifted you, what drained you, and key days worth revisiting—and save any review directly into your Vault as a Markdown note.
 
 ### 4. Micro-Habits Built for Real Life
 - **3-state check-ins**: Log *Full completion*, *Minimal step* (an effortless fallback for low-energy days), or *Skipped*, optionally paired with a *Daily trigger* cue.
 - **Never-Miss-Twice nudges**: Gently offers a one-tap minimal step when a habit was skipped yesterday so one busy day never breaks momentum.
-- **Continuous contribution matrix**: Track streaks smoothly across months and years, click any day to preview that day's journal context, backfill past dates in bulk, and freely archive, restore, or delete habits.
+- **Continuous contribution matrix**: Track streaks across months and years, backfill past dates in bulk, jump straight from any cell to that day's entry, and freely archive, restore, or delete habits.
 - **AI Habit Reflections *(Recommended)***: Spot consistency rhythms, common slip moments, and small practical adjustments tailored to your recent entries.
 
 ---
 
 ## Why Connect AI? (Optional, Recommended)
 
-Echo-Journal never requires an account or cloud subscription. Out of the box it runs completely offline; connecting your own API key (or local Ollama) elevates reflection from keyword matching to genuine personal insight:
+Echo-Journal never requires an account or cloud subscription and runs **100% offline** out of the box. Once you connect your own API key (or local **Ollama**) and write for a while, your journal review shifts from literal search to personal echoes and reflections that truly understand your situation and mood:
 
 | Capability | Offline Built-in | With AI Connected *(Recommended)* |
 | :--- | :--- | :--- |
-| **Echoes** | On this day + tags, links, mood & local text matching | **Semantic resonance** across themes & emotions + concise connecting cues |
+| **Echoes** | On this day + tags, links, mood & local text matching | **Emotional & situational semantic resonance** (no manual tags) + a one-line **Echo thread** & direct quote |
 | **Mood** | Continuous Mood Spectrum, Breakdown & local patterns | **Period Mood Reflections** (emotional arc, uplifters, drainers, key dates) saveable as notes |
 | **Habits** | 3-state check-ins, contribution matrix & streak nudges | **Habit Reflections** analyzing rhythm, friction points & small tweaks |
 | **Privacy** | 100% local, zero network calls | Bring your own key (DeepSeek, Moonshot/Kimi, Qwen, OpenAI, Claude, Gemini, Custom) or **100% local Ollama** |
 
 - **Full control**: Enable or disable **AI Semantic Echoes**, **AI Mood Reflections**, and **AI Habit Reflections** individually in Settings.
-- **Fast & non-destructive**: Lightweight summaries are cached locally in the plugin folder for instant repeat opens; your Markdown entries are never altered.
+- **Fast & non-destructive**: Lightweight summaries are cached locally in the plugin folder for instant repeat opens; your Markdown entries (and any read-only linked diary folders) are never altered.
 
 ---
 
