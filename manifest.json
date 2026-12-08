@@ -1,7 +1,7 @@
 {
   "id": "echo-journal",
   "name": "Echo-Journal",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minAppVersion": "1.7.2",
   "description": "A private Markdown journal that connects your days through moods, micro-habits, and explainable offline or optional AI echoes.",
   "author": "Fishstory",

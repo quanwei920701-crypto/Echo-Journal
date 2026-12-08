@@ -445,7 +445,15 @@ describe("QA regression tests (v0.8.0 real-device fixes)", () => {
     assert.match(settingsSource, /echo-journal__apikey-control/);
     assert.match(editorControlsSource, /classList\.toggle\("is-checked"/);
     assert.doesNotMatch(eslintConfig, /@typescript-eslint\/no-unsafe-member-access/);
+    assert.doesNotMatch(eslintConfig, /prefer-setting-definitions/);
+    assert.doesNotMatch(eslintConfig, /@typescript-eslint\/no-deprecated/);
     assert.doesNotMatch(journalServiceSource, /processFrontMatter\(file,\s*\(frontmatter\)\s*=>/);
+    assert.match(settingsSource, /getSettingDefinitions\(\):\s*SettingDefinitionItem\[\]/);
+    assert.match(settingsSource, /getControlValue\(/);
+    assert.match(settingsSource, /setControlValue\(/);
+    assert.match(settingsSource, /requireApiVersion\("1\.13\.0"\)/);
+    assert.doesNotMatch(settingsSource, /this\.display\(/);
+    assert.match(readFileSync("CONTRIBUTING.md", "utf8"), /# Contributing to Echo-Journal/);
     assert.match(releaseWorkflow, /actions\/attest-build-provenance@v2/);
   });
 });

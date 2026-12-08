@@ -22,8 +22,6 @@ export default defineConfig(
   {
     files: ["src/settings/settings-tab.ts", "src/views/modals.ts"],
     rules: {
-      "@typescript-eslint/no-deprecated": "off",
-      "obsidianmd/settings-tab/prefer-setting-definitions": "off",
       "obsidianmd/ui/sentence-case": "off",
     },
   },

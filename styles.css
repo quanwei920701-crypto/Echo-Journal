@@ -223,13 +223,13 @@
 .echo-journal__onboarding select:focus-visible,
 .echo-journal__onboarding summary:focus-visible { outline-offset: -3px; box-shadow: inset 0 0 0 2px var(--interactive-accent); }
 .echo-journal__onboarding .setting-item { align-items: center; }
-.echo-journal__settings .setting-item:not(.setting-item-heading, .echo-journal__mood-setting-item, .echo-journal__habit-micro-setting),
+.echo-journal__settings .setting-item:not(.setting-item-heading, .echo-journal__mood-setting-item, .echo-journal__habit-micro-setting, .echo-journal__declarative-block),
 .echo-journal__onboarding .setting-item:not(.setting-item-heading),
 .echo-journal__import-body .setting-item:not(.setting-item-heading) {
   flex-wrap: wrap;
   gap: 10px 16px;
 }
-.echo-journal__settings .setting-item:not(.setting-item-heading, .echo-journal__mood-setting-item, .echo-journal__habit-micro-setting) .setting-item-info,
+.echo-journal__settings .setting-item:not(.setting-item-heading, .echo-journal__mood-setting-item, .echo-journal__habit-micro-setting, .echo-journal__declarative-block) .setting-item-info,
 .echo-journal__onboarding .setting-item:not(.setting-item-heading) .setting-item-info,
 .echo-journal__import-body .setting-item:not(.setting-item-heading) .setting-item-info {
   flex: 1 1 220px;
@@ -237,12 +237,27 @@
   margin-inline-end: 0;
   padding-inline-end: 0;
 }
-.echo-journal__settings .setting-item:not(.setting-item-heading, .echo-journal__mood-setting-item, .echo-journal__habit-micro-setting) .setting-item-control,
+.echo-journal__settings .setting-item:not(.setting-item-heading, .echo-journal__mood-setting-item, .echo-journal__habit-micro-setting, .echo-journal__declarative-block) .setting-item-control,
 .echo-journal__onboarding .setting-item:not(.setting-item-heading) .setting-item-control,
 .echo-journal__import-body .setting-item:not(.setting-item-heading) .setting-item-control {
   flex: 0 0 auto;
   min-width: max-content;
   max-width: 100%;
+}
+.echo-journal__settings .setting-item.echo-journal__declarative-block {
+  display: block;
+  padding: 0;
+  border-top: 0;
+}
+.echo-journal__settings .setting-item.echo-journal__declarative-block > .setting-item-control {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+.echo-journal__settings .echo-journal__declarative-block + .echo-journal__declarative-block {
+  margin-top: 10px;
 }
 .echo-journal .echo-journal__folder-setting {
   flex-wrap: wrap;

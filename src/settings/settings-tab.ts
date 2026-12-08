@@ -1,4 +1,4 @@
-import { apiVersion, ButtonComponent, Notice, PluginSettingTab, setIcon, Setting, TFile } from "obsidian";
+import { apiVersion, ButtonComponent, Notice, PluginSettingTab, requireApiVersion, setIcon, Setting, TFile, type SettingDefinitionItem, type SettingGroupItem } from "obsidian";
 import { archiveHabit, countCurrentlyActive, createHabit, MAX_ACTIVE_HABITS, restoreHabit, validateNewHabitLabel } from "../domain/habits";
 import { moodLabelChoices, sortedMoods } from "../domain/moods";
 import type { EchoJournalPluginApi } from "../plugin-api";
@@ -74,6 +74,8 @@ export class EchoJournalSettingTab extends PluginSettingTab {
   private tipDismissCleanup?: () => void;
   private habitCountSequence = 0;
   private habitCheckCounts = new Map<string, number>();
+  private pendingHabitHolders: Array<{ habit: HabitDefinition; actionsEl: HTMLElement; statusKey: string }> = [];
+  private habitRefreshScheduled = false;
   private readonly deletingHabitIds = new Set<string>();
 
   constructor(private readonly plugin: EchoJournalPluginApi) { super(plugin.app, plugin); }
@@ -83,6 +85,8 @@ export class EchoJournalSettingTab extends PluginSettingTab {
     this.aiProgressUnsubscribe = undefined;
     this.tipDismissCleanup?.();
     this.tipDismissCleanup = undefined;
+    this.pendingHabitHolders = [];
+    this.habitRefreshScheduled = false;
     super.hide();
   }
 
@@ -100,7 +104,11 @@ export class EchoJournalSettingTab extends PluginSettingTab {
   private refreshPreserving(focusKey: string, fallbackKey = "new-habit"): void {
     const host = this.containerEl.closest<HTMLElement>(".vertical-tab-content-container") ?? this.containerEl;
     const scrollTop = host.scrollTop;
-    this.display();
+    if (requireApiVersion("1.13.0")) {
+      this.update();
+    } else {
+      this.renderTab();
+    }
     const view = this.containerEl.ownerDocument.defaultView ?? window;
     view.requestAnimationFrame(() => {
       host.scrollTop = scrollTop;
@@ -133,30 +141,25 @@ export class EchoJournalSettingTab extends PluginSettingTab {
     status?.toggleClass("is-error", error);
   }
 
-  display(): void {
-    this.aiProgressUnsubscribe?.();
-    this.aiProgressUnsubscribe = undefined;
-    this.tipDismissCleanup?.();
-    this.tipDismissCleanup = undefined;
+  private closeAllTips(exceptField?: HTMLElement): void {
+    for (const openField of Array.from(this.containerEl.querySelectorAll<HTMLElement>(".echo-journal__habit-micro-field.is-tip-open"))) {
+      if (openField === exceptField) continue;
+      openField.classList.remove("is-tip-open");
+      openField.querySelector<HTMLButtonElement>(".echo-journal__info-tip-btn")?.setAttribute("aria-expanded", "false");
+    }
+  }
 
-    const { containerEl } = this;
-    containerEl.empty(); containerEl.addClass("echo-journal", "echo-journal__settings");
-
-    const closeAllTips = (exceptField?: HTMLElement): void => {
-      for (const openField of Array.from(containerEl.querySelectorAll<HTMLElement>(".echo-journal__habit-micro-field.is-tip-open"))) {
-        if (openField === exceptField) continue;
-        openField.classList.remove("is-tip-open");
-        openField.querySelector<HTMLButtonElement>(".echo-journal__info-tip-btn")?.setAttribute("aria-expanded", "false");
-      }
-    };
-    const doc = containerEl.ownerDocument;
+  private prepareContainerHost(): void {
+    this.containerEl.addClass("echo-journal", "echo-journal__settings");
+    if (this.tipDismissCleanup) return;
+    const doc = this.containerEl.ownerDocument;
     const onDocClick = (event: MouseEvent): void => {
       const target = event.target instanceof HTMLElement ? event.target : null;
       const field = target?.closest<HTMLElement>(".echo-journal__habit-micro-field") ?? undefined;
-      closeAllTips(field);
+      this.closeAllTips(field);
     };
     const onDocKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") closeAllTips();
+      if (event.key === "Escape") this.closeAllTips();
     };
     doc.addEventListener("click", onDocClick);
     doc.addEventListener("keydown", onDocKeyDown);
@@ -164,36 +167,519 @@ export class EchoJournalSettingTab extends PluginSettingTab {
       doc.removeEventListener("click", onDocClick);
       doc.removeEventListener("keydown", onDocKeyDown);
     };
+  }
+
+  private scheduleHabitCountRefresh(habit: HabitDefinition, actionsEl: HTMLElement, statusKey: string): void {
+    this.pendingHabitHolders.push({ habit, actionsEl, statusKey });
+    if (this.habitRefreshScheduled) return;
+    this.habitRefreshScheduled = true;
+    queueMicrotask(() => {
+      this.habitRefreshScheduled = false;
+      const holders = this.pendingHabitHolders;
+      this.pendingHabitHolders = [];
+      if (holders.length === 0) return;
+      const countSeq = ++this.habitCountSequence;
+      void this.plugin.journals.countHabitCheckIns().then((counts) => {
+        if (countSeq !== this.habitCountSequence || !this.containerEl.isConnected) return;
+        this.habitCheckCounts = counts;
+        for (const holder of holders) {
+          if (!holder.actionsEl.isConnected) continue;
+          this.renderHabitActions(holder.actionsEl, holder.habit, counts.get(holder.habit.habitId) ?? 0, holder.statusKey);
+        }
+      }).catch(() => undefined);
+    });
+  }
+
+  private mountDeclarativeBlock(setting: Setting, renderContent: (host: HTMLElement) => void): void {
+    this.prepareContainerHost();
+    setting.settingEl.addClass("echo-journal__declarative-block");
+    setting.infoEl.remove();
+    renderContent(setting.controlEl);
+    this.syncSettingLayoutClasses(setting.controlEl);
+  }
+
+  getControlValue(key: string): unknown {
+    switch (key) {
+      case "useYearFolders": return this.plugin.settings.useYearFolders;
+      case "calendarMoodDisplay": return this.plugin.settings.calendarMoodDisplay;
+      case "allowSaveWithoutMood": return this.plugin.settings.allowSaveWithoutMood === true;
+      case "dailyPromptEnabled": return this.plugin.settings.dailyPromptEnabled !== false;
+      case "anniversaryEchoEnabled": return this.plugin.settings.anniversaryEchoEnabled;
+      case "superEchoEnabled": return this.plugin.settings.superEchoEnabled;
+      case "summaryLength": return this.plugin.settings.summaryLength;
+      default: return undefined;
+    }
+  }
+
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    switch (key) {
+      case "useYearFolders":
+        this.plugin.settings.useYearFolders = Boolean(value);
+        await this.plugin.saveSettings();
+        return;
+      case "calendarMoodDisplay":
+        if (value === "none" || value === "color" || value === "icon") {
+          this.plugin.settings.calendarMoodDisplay = value;
+          await this.plugin.saveSettings();
+        }
+        return;
+      case "allowSaveWithoutMood":
+        this.plugin.settings.allowSaveWithoutMood = Boolean(value);
+        await this.plugin.saveSettings();
+        return;
+      case "dailyPromptEnabled":
+        this.plugin.settings.dailyPromptEnabled = Boolean(value);
+        await this.plugin.saveSettings();
+        return;
+      case "anniversaryEchoEnabled":
+        this.plugin.settings.anniversaryEchoEnabled = Boolean(value);
+        await this.plugin.saveSettings();
+        return;
+      case "superEchoEnabled":
+        this.plugin.settings.superEchoEnabled = Boolean(value);
+        await this.plugin.saveSettings();
+        return;
+      case "summaryLength": {
+        const parsed = typeof value === "number" ? value : Number(value);
+        if (!Number.isInteger(parsed) || parsed < 40 || parsed > 300) return;
+        this.plugin.settings.summaryLength = parsed;
+        await this.plugin.saveSettings();
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    const activeCount = countCurrentlyActive(this.plugin.settings.habits);
+    const sortedHabits = [...this.plugin.settings.habits].sort((a, b) => a.order - b.order);
+
+    const habitItems: SettingGroupItem[] = [
+      {
+        name: t("settings.newHabit"),
+        desc: `${t("settings.activeHabitCount", { count: activeCount })} · ${this.addingHabit ? t("settings.newHabitEditDesc") : t("settings.newHabitOpenDesc")}`,
+        aliases: ["habit", "micro-habit", "add habit", "new habit"],
+        render: (setting) => {
+          this.prepareContainerHost();
+          this.populateCreateHabitSetting(setting, activeCount);
+          this.syncSettingLayoutClasses(setting.settingEl);
+        },
+      },
+    ];
+
+    for (const habit of sortedHabits) {
+      const habitStatusKey = `habit-${habit.habitId}`;
+      habitItems.push({
+        name: habit.label,
+        desc: habit.status === "active" ? t("settings.using") : t("common.archived"),
+        aliases: ["habit", "archive", "restore", "delete"],
+        render: (setting) => {
+          this.prepareContainerHost();
+          this.populateHabitRowSetting(setting, habit, habitStatusKey, (holder) => {
+            this.scheduleHabitCountRefresh(holder.habit, holder.actionsEl, holder.statusKey);
+          });
+          this.syncSettingLayoutClasses(setting.settingEl);
+        },
+      });
+      if (habit.status !== "archived") {
+        habitItems.push({
+          name: `${habit.label} — ${t("settings.habitMiniLabel")} / ${t("settings.habitAnchorLabel")}`,
+          desc: t("settings.habitMiniTipTitle"),
+          aliases: ["minimal step", "micro-habit", "daily trigger", "anchor"],
+          render: (setting) => {
+            this.prepareContainerHost();
+            setting.settingEl.addClass("echo-journal__habit-micro-setting");
+            setting.infoEl.remove();
+            this.renderHabitMicroControls(setting.controlEl, habit, habitStatusKey);
+          },
+        });
+      }
+    }
+
+    return [
+      {
+        type: "group",
+        heading: t("settings.languageHeading"),
+        items: [
+          {
+            name: t("settings.languageName"),
+            desc: t("settings.languageDesc"),
+            aliases: ["language", "locale", "English", "Chinese"],
+            render: (setting) => {
+              this.prepareContainerHost();
+              this.populateLanguageSetting(setting);
+              this.syncSettingLayoutClasses(setting.settingEl);
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.storageHeading"),
+        items: [
+          {
+            name: t("settings.folderName"),
+            desc: t("settings.folderDesc"),
+            aliases: ["journal folder", "storage", "directory", "path"],
+            render: (setting) => {
+              this.prepareContainerHost();
+              this.populateJournalFolderSetting(setting);
+              this.syncSettingLayoutClasses(setting.settingEl);
+            },
+          },
+          {
+            name: t("settings.yearFolders"),
+            desc: t("settings.yearFoldersDesc"),
+            aliases: ["year folders", "subfolders", "archive by year"],
+            control: {
+              type: "toggle",
+              key: "useYearFolders",
+              defaultValue: false,
+            },
+          },
+          {
+            name: t("settings.importName"),
+            desc: t("settings.importDesc"),
+            aliases: ["import", "migrate", "historical diaries", "daily notes"],
+            render: (setting) => {
+              this.prepareContainerHost();
+              this.populateImportSetting(setting);
+              this.syncSettingLayoutClasses(setting.settingEl);
+            },
+          },
+          {
+            name: t("settings.externalDailyNotesName"),
+            desc: t("settings.externalDailyNotesDesc"),
+            aliases: ["external daily notes", "read-only", "link folder", "echoes"],
+            render: (setting) => {
+              this.prepareContainerHost();
+              this.populateExternalFolderSetting(setting);
+              this.syncSettingLayoutClasses(setting.settingEl);
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.calendarHeading"),
+        items: [
+          {
+            name: t("calendar.displayStyle"),
+            desc: t("settings.displayStyleDesc"),
+            aliases: ["calendar", "mood color", "mood icon", "display style"],
+            control: {
+              type: "dropdown",
+              key: "calendarMoodDisplay",
+              defaultValue: "color",
+              options: {
+                none: t("calendar.none"),
+                color: t("calendar.color"),
+                icon: t("calendar.icon"),
+              },
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.writingHeading"),
+        items: [
+          {
+            name: t("settings.allowSaveWithoutMood"),
+            desc: t("settings.allowSaveWithoutMoodDesc"),
+            aliases: ["mood optional", "save without mood"],
+            control: {
+              type: "toggle",
+              key: "allowSaveWithoutMood",
+              defaultValue: false,
+            },
+          },
+          {
+            name: t("settings.dailyPromptEnabled"),
+            desc: t("settings.dailyPromptEnabledDesc"),
+            aliases: ["daily prompt", "reflection prompt", "writing prompt"],
+            control: {
+              type: "toggle",
+              key: "dailyPromptEnabled",
+              defaultValue: true,
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.groupMoodSummary"),
+        items: [
+          {
+            name: t("settings.groupMoodSummary"),
+            desc: t("settings.moodDesc"),
+            aliases: ["mood", "emoji", "color", "icon", "appearance"],
+            render: (setting) => {
+              this.mountDeclarativeBlock(setting, (host) => {
+                this.renderMoodAppearanceSection(host);
+              });
+            },
+          },
+          {
+            name: t("settings.groupReportSummary"),
+            desc: t("settings.reportHeading"),
+            aliases: ["report", "mood spectrum", "palette", "heatmap color"],
+            render: (setting) => {
+              this.mountDeclarativeBlock(setting, (host) => {
+                const reportBody = this.createSettingsGroup(host, "report", t("settings.groupReportSummary"));
+                this.renderReportSettings(reportBody);
+              });
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.habitHeading"),
+        items: habitItems,
+      },
+      {
+        type: "group",
+        heading: t("settings.echoHeading"),
+        items: [
+          {
+            name: t("settings.anniversary"),
+            aliases: ["on this day", "anniversary echo"],
+            control: {
+              type: "toggle",
+              key: "anniversaryEchoEnabled",
+              defaultValue: true,
+            },
+          },
+          {
+            name: t("settings.connected"),
+            aliases: ["connected echoes", "super echo", "related days"],
+            control: {
+              type: "toggle",
+              key: "superEchoEnabled",
+              defaultValue: true,
+            },
+          },
+          {
+            name: t("settings.summaryLength"),
+            desc: t("settings.summaryLengthDesc"),
+            aliases: ["summary", "snippet length", "echo excerpt"],
+            control: {
+              type: "number",
+              key: "summaryLength",
+              defaultValue: 120,
+              min: 40,
+              max: 300,
+              step: 1,
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.aiHeading"),
+        items: [
+          {
+            name: t("settings.aiEnabled"),
+            desc: t("settings.aiEnabledDesc"),
+            aliases: ["AI", "Ollama", "DeepSeek", "OpenAI", "Claude", "Gemini", "Kimi", "Qwen", "API key", "semantic echoes", "reflection"],
+            render: (setting) => {
+              this.aiProgressUnsubscribe?.();
+              this.aiProgressUnsubscribe = undefined;
+              this.mountDeclarativeBlock(setting, (host) => {
+                this.renderAiEchoSettings(host, false);
+              });
+              return () => {
+                this.aiProgressUnsubscribe?.();
+                this.aiProgressUnsubscribe = undefined;
+              };
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.exportHeading"),
+        items: [
+          {
+            name: t("settings.exportHeading"),
+            desc: t("settings.exportDesc"),
+            aliases: ["export", "CSV", "JSON", "backup"],
+            render: (setting) => {
+              this.prepareContainerHost();
+              this.populateExportSetting(setting);
+              this.syncSettingLayoutClasses(setting.settingEl);
+            },
+          },
+          {
+            name: t("health.heading"),
+            desc: t("settings.groupHealthSummary"),
+            aliases: ["health", "diagnostics", "repair", "duplicate"],
+            render: (setting) => {
+              this.mountDeclarativeBlock(setting, (host) => {
+                if (this.healthState !== "idle") this.openGroups.add("health");
+                const healthBody = this.createSettingsGroup(host, "health", t("settings.groupHealthSummary"));
+                this.renderHealthSection(healthBody);
+              });
+            },
+          },
+        ],
+      },
+    ];
+  }
+
+  display(): void {
+    this.renderTab();
+  }
+
+  private renderTab(): void {
+    this.aiProgressUnsubscribe?.();
+    this.aiProgressUnsubscribe = undefined;
+    this.tipDismissCleanup?.();
+    this.tipDismissCleanup = undefined;
+
+    const { containerEl } = this;
+    containerEl.empty();
+    this.prepareContainerHost();
 
     this.statusEl = containerEl.createDiv({ text: this.statusMessage, cls: "echo-journal__settings-status", attr: { "aria-live": "polite" } });
     new Setting(containerEl).setName(t("settings.languageHeading")).setHeading();
-    const languageRow = new Setting(containerEl).setName(t("settings.languageName")).setDesc(t("settings.languageDesc"))
-      .addDropdown((dropdown) => {
-        dropdown.selectEl.dataset.echoFocusKey = "language";
-        dropdown.addOptions({
-          system: t("settings.languageSystem"),
-          en: t("settings.languageEnglish"),
-          "zh-CN": t("settings.languageChinese"),
-        }).setValue(this.plugin.settings.language).onChange(async (value) => {
-          const previous = this.plugin.settings.language;
-          this.plugin.settings.language = value as typeof previous;
-          try {
-            this.plugin.applyLanguagePreference();
-            await this.plugin.saveSettings();
-            this.inlineStatus.clear();
-            this.statusMessage = t("settings.languageSaved");
-            this.refreshPreserving("language");
-          } catch (error) {
-            this.plugin.settings.language = previous;
-            this.plugin.applyLanguagePreference();
-            this.reportStatus("language", t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), true);
-            dropdown.setValue(previous);
-          }
+    const languageRow = new Setting(containerEl).setName(t("settings.languageName")).setDesc(t("settings.languageDesc"));
+    this.populateLanguageSetting(languageRow);
+
+    new Setting(containerEl).setName(t("settings.storageHeading")).setHeading();
+    const folderRow = new Setting(containerEl).setName(t("settings.folderName")).setDesc(t("settings.folderDesc"));
+    this.populateJournalFolderSetting(folderRow);
+    new Setting(containerEl).setName(t("settings.yearFolders")).setDesc(t("settings.yearFoldersDesc"))
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.useYearFolders).onChange(async (value) => {
+        this.plugin.settings.useYearFolders = value; await this.plugin.saveSettings();
+      }));
+    const importRow = new Setting(containerEl).setName(t("settings.importName")).setDesc(t("settings.importDesc"));
+    this.populateImportSetting(importRow);
+    const externalRow = new Setting(containerEl)
+      .setName(t("settings.externalDailyNotesName"))
+      .setDesc(t("settings.externalDailyNotesDesc"));
+    this.populateExternalFolderSetting(externalRow);
+
+    new Setting(containerEl).setName(t("settings.calendarHeading")).setHeading();
+    new Setting(containerEl).setName(t("calendar.displayStyle")).setDesc(t("settings.displayStyleDesc"))
+      .addDropdown((dropdown) => dropdown.addOptions({ none: t("calendar.none"), color: t("calendar.color"), icon: t("calendar.icon") })
+        .setValue(this.plugin.settings.calendarMoodDisplay).onChange(async (value) => {
+          this.plugin.settings.calendarMoodDisplay = value as "none" | "color" | "icon"; await this.plugin.saveSettings();
+        }));
+
+    new Setting(containerEl).setName(t("settings.writingHeading")).setHeading();
+    new Setting(containerEl).setName(t("settings.allowSaveWithoutMood")).setDesc(t("settings.allowSaveWithoutMoodDesc"))
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.allowSaveWithoutMood === true).onChange(async (value) => {
+        this.plugin.settings.allowSaveWithoutMood = value; await this.plugin.saveSettings();
+      }));
+    new Setting(containerEl).setName(t("settings.dailyPromptEnabled")).setDesc(t("settings.dailyPromptEnabledDesc"))
+      .addToggle((toggle) => toggle.setValue(this.plugin.settings.dailyPromptEnabled !== false).onChange(async (value) => {
+        this.plugin.settings.dailyPromptEnabled = value; await this.plugin.saveSettings();
+      }));
+
+    this.renderMoodAppearanceSection(containerEl);
+
+    const reportBody = this.createSettingsGroup(containerEl, "report", t("settings.groupReportSummary"));
+    this.renderReportSettings(reportBody);
+
+    new Setting(containerEl).setName(t("settings.habitHeading")).setHeading();
+    const activeCount = countCurrentlyActive(this.plugin.settings.habits);
+    containerEl.createEl("p", {
+      text: t("settings.activeHabitCount", { count: activeCount }),
+      cls: "echo-journal__muted echo-journal__habit-limit",
+    });
+    const createRow = new Setting(containerEl).setName(t("settings.newHabit"))
+      .setDesc(this.addingHabit ? t("settings.newHabitEditDesc") : t("settings.newHabitOpenDesc"));
+    this.populateCreateHabitSetting(createRow, activeCount);
+
+    const habitActionHolders: Array<{ habit: HabitDefinition; actionsEl: HTMLElement; statusKey: string }> = [];
+    for (const habit of [...this.plugin.settings.habits].sort((a, b) => a.order - b.order)) {
+      const habitStatusKey = `habit-${habit.habitId}`;
+      const row = new Setting(containerEl).setName(habit.label).setDesc(habit.status === "active" ? t("settings.using") : t("common.archived"));
+      this.populateHabitRowSetting(row, habit, habitStatusKey, (holder) => {
+        habitActionHolders.push(holder);
+      });
+
+      if (habit.status !== "archived") {
+        const microRow = new Setting(containerEl).setClass("echo-journal__habit-micro-setting");
+        microRow.infoEl.remove();
+        this.renderHabitMicroControls(microRow.controlEl, habit, habitStatusKey);
+      }
+    }
+
+    if (habitActionHolders.length > 0) {
+      const countSeq = ++this.habitCountSequence;
+      void this.plugin.journals.countHabitCheckIns().then((counts) => {
+        if (countSeq !== this.habitCountSequence || !containerEl.isConnected) return;
+        this.habitCheckCounts = counts;
+        for (const holder of habitActionHolders) {
+          this.renderHabitActions(holder.actionsEl, holder.habit, counts.get(holder.habit.habitId) ?? 0, holder.statusKey);
+        }
+      }).catch(() => undefined);
+    }
+
+    new Setting(containerEl).setName(t("settings.echoHeading")).setHeading();
+    new Setting(containerEl).setName(t("settings.anniversary")).addToggle((toggle) => toggle
+      .setValue(this.plugin.settings.anniversaryEchoEnabled).onChange(async (value) => {
+        this.plugin.settings.anniversaryEchoEnabled = value; await this.plugin.saveSettings();
+      }));
+    new Setting(containerEl).setName(t("settings.connected")).addToggle((toggle) => toggle
+      .setValue(this.plugin.settings.superEchoEnabled).onChange(async (value) => {
+        this.plugin.settings.superEchoEnabled = value; await this.plugin.saveSettings();
+      }));
+    new Setting(containerEl).setName(t("settings.summaryLength")).setDesc(t("settings.summaryLengthDesc"))
+      .addText((text) => {
+        text.inputEl.type = "number"; text.inputEl.min = "40"; text.inputEl.max = "300";
+        text.setValue(String(this.plugin.settings.summaryLength)).onChange(async (value) => {
+          const parsed = Number(value);
+          if (!Number.isInteger(parsed) || parsed < 40 || parsed > 300) return;
+          this.plugin.settings.summaryLength = parsed; await this.plugin.saveSettings();
         });
       });
+
+    this.renderAiEchoSettings(containerEl, true);
+
+    new Setting(containerEl).setName(t("settings.exportHeading")).setHeading();
+    containerEl.createEl("p", { text: t("settings.exportDesc"), cls: "echo-journal__muted" });
+    const exportSetting = new Setting(containerEl);
+    this.populateExportSetting(exportSetting);
+    if (this.healthState !== "idle") this.openGroups.add("health");
+    const healthBody = this.createSettingsGroup(containerEl, "health", t("settings.groupHealthSummary"));
+    this.renderHealthSection(healthBody);
+    this.syncSettingLayoutClasses(containerEl);
+  }
+
+  private populateLanguageSetting(languageRow: Setting): void {
+    languageRow.addDropdown((dropdown) => {
+      dropdown.selectEl.dataset.echoFocusKey = "language";
+      dropdown.addOptions({
+        system: t("settings.languageSystem"),
+        en: t("settings.languageEnglish"),
+        "zh-CN": t("settings.languageChinese"),
+      }).setValue(this.plugin.settings.language).onChange(async (value) => {
+        const previous = this.plugin.settings.language;
+        this.plugin.settings.language = value as typeof previous;
+        try {
+          this.plugin.applyLanguagePreference();
+          await this.plugin.saveSettings();
+          this.inlineStatus.clear();
+          this.statusMessage = t("settings.languageSaved");
+          this.refreshPreserving("language");
+        } catch (error) {
+          this.plugin.settings.language = previous;
+          this.plugin.applyLanguagePreference();
+          this.reportStatus("language", t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), true);
+          dropdown.setValue(previous);
+        }
+      });
+    });
     this.attachInlineStatus(languageRow, "language");
-    new Setting(containerEl).setName(t("settings.storageHeading")).setHeading();
-    const folderRow = new Setting(containerEl).setName(t("settings.folderName")).setDesc(t("settings.folderDesc"))
+  }
+
+  private populateJournalFolderSetting(folderRow: Setting): void {
+    folderRow
       .addText((text) => {
         let lastSaved = this.plugin.settings.journalFolder;
         text.inputEl.setAttribute("data-echo-focus-key", "journal-folder");
@@ -238,28 +724,23 @@ export class EchoJournalSettingTab extends PluginSettingTab {
           }
         }).open()));
     folderRow.settingEl.addClass("echo-journal__folder-setting");
-    new Setting(containerEl).setName(t("settings.yearFolders")).setDesc(t("settings.yearFoldersDesc"))
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.useYearFolders).onChange(async (value) => {
-        this.plugin.settings.useYearFolders = value; await this.plugin.saveSettings();
-      }));
+    this.attachInlineStatus(folderRow, "journal-folder");
+  }
 
-    new Setting(containerEl)
-      .setName(t("settings.importName"))
-      .setDesc(t("settings.importDesc"))
-      .addButton((button) => {
-        button.buttonEl.dataset.echoFocusKey = "import-historical";
-        button.setButtonText(t("settings.importAction"))
-          .setCta()
-          .onClick(() => new ImportHistoricalModal(
-            this.plugin,
-            () => this.refreshPreserving("import-historical"),
-            this.plugin.settings.externalDailyNotesFolder ?? "",
-          ).open());
-      });
+  private populateImportSetting(importRow: Setting): void {
+    importRow.addButton((button) => {
+      button.buttonEl.dataset.echoFocusKey = "import-historical";
+      button.setButtonText(t("settings.importAction"))
+        .setCta()
+        .onClick(() => new ImportHistoricalModal(
+          this.plugin,
+          () => this.refreshPreserving("import-historical"),
+          this.plugin.settings.externalDailyNotesFolder ?? "",
+        ).open());
+    });
+  }
 
-    const externalRow = new Setting(containerEl)
-      .setName(t("settings.externalDailyNotesName"))
-      .setDesc(t("settings.externalDailyNotesDesc"));
+  private populateExternalFolderSetting(externalRow: Setting): void {
     let externalTextInput: HTMLInputElement | undefined;
     const applyExternalFolder = async (rawValue: string, refresh = false): Promise<boolean> => {
       const check = validateExternalDailyNotesFolder(rawValue, this.plugin.settings.journalFolder);
@@ -323,25 +804,10 @@ export class EchoJournalSettingTab extends PluginSettingTab {
     }
     externalRow.settingEl.addClass("echo-journal__folder-setting");
     this.attachInlineStatus(externalRow, "external-daily-notes");
+  }
 
-    new Setting(containerEl).setName(t("settings.calendarHeading")).setHeading();
-    new Setting(containerEl).setName(t("calendar.displayStyle")).setDesc(t("settings.displayStyleDesc"))
-      .addDropdown((dropdown) => dropdown.addOptions({ none: t("calendar.none"), color: t("calendar.color"), icon: t("calendar.icon") })
-        .setValue(this.plugin.settings.calendarMoodDisplay).onChange(async (value) => {
-          this.plugin.settings.calendarMoodDisplay = value as "none" | "color" | "icon"; await this.plugin.saveSettings();
-        }));
-
-    new Setting(containerEl).setName(t("settings.writingHeading")).setHeading();
-    new Setting(containerEl).setName(t("settings.allowSaveWithoutMood")).setDesc(t("settings.allowSaveWithoutMoodDesc"))
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.allowSaveWithoutMood === true).onChange(async (value) => {
-        this.plugin.settings.allowSaveWithoutMood = value; await this.plugin.saveSettings();
-      }));
-    new Setting(containerEl).setName(t("settings.dailyPromptEnabled")).setDesc(t("settings.dailyPromptEnabledDesc"))
-      .addToggle((toggle) => toggle.setValue(this.plugin.settings.dailyPromptEnabled !== false).onChange(async (value) => {
-        this.plugin.settings.dailyPromptEnabled = value; await this.plugin.saveSettings();
-      }));
-
-    const moodBody = this.createSettingsGroup(containerEl, "mood", t("settings.groupMoodSummary"));
+  private renderMoodAppearanceSection(parent: HTMLElement): void {
+    const moodBody = this.createSettingsGroup(parent, "mood", t("settings.groupMoodSummary"));
     moodBody.createEl("p", { text: t("settings.moodDesc"), cls: "echo-journal__muted" });
     for (const [index, mood] of sortedMoods(this.plugin.settings.moodAppearance).entries()) {
       const target = this.plugin.settings.moodAppearance.find((item) => item.id === mood.id);
@@ -397,32 +863,30 @@ export class EchoJournalSettingTab extends PluginSettingTab {
       colorPicker.querySelector<HTMLElement>("summary")?.setAttribute("data-echo-focus-key", colorFocusKey);
       this.attachInlineStatus(row, statusKey);
     }
+  }
 
-    const reportBody = this.createSettingsGroup(containerEl, "report", t("settings.groupReportSummary"));
-    this.renderReportSettings(reportBody);
-
-    new Setting(containerEl).setName(t("settings.habitHeading")).setHeading();
-    const activeCount = countCurrentlyActive(this.plugin.settings.habits);
-    containerEl.createEl("p", {
-      text: t("settings.activeHabitCount", { count: activeCount }),
-      cls: "echo-journal__muted echo-journal__habit-limit",
-    });
-    const createRow = new Setting(containerEl).setName(t("settings.newHabit"))
-      .setDesc(this.addingHabit ? t("settings.newHabitEditDesc") : t("settings.newHabitOpenDesc"));
+  private populateCreateHabitSetting(createRow: Setting, activeCount: number): void {
     this.attachInlineStatus(createRow, "habit-create");
     if (!this.addingHabit) {
-      createRow.addButton((button) => { button.buttonEl.dataset.echoFocusKey = "new-habit"; button.setButtonText(t("settings.newHabit"))
-        .setDisabled(activeCount >= MAX_ACTIVE_HABITS)
-        .onClick(() => { this.addingHabit = true; this.refreshPreserving("new-habit-input"); }); });
-    } else {
-      let saveButton: ButtonComponent | undefined;
-      createRow.addText((text) => { text.inputEl.dataset.echoFocusKey = "new-habit-input"; text.setPlaceholder(t("settings.habitPlaceholder")).setValue(this.newHabitDraft)
+      createRow.addButton((button) => {
+        button.buttonEl.dataset.echoFocusKey = "new-habit";
+        button.setButtonText(t("settings.newHabit"))
+          .setDisabled(activeCount >= MAX_ACTIVE_HABITS)
+          .onClick(() => { this.addingHabit = true; this.refreshPreserving("new-habit-input"); });
+      });
+      return;
+    }
+    let saveButton: ButtonComponent | undefined;
+    createRow.addText((text) => {
+      text.inputEl.dataset.echoFocusKey = "new-habit-input";
+      text.setPlaceholder(t("settings.habitPlaceholder")).setValue(this.newHabitDraft)
         .onChange((value) => {
           this.newHabitDraft = value;
           saveButton?.setDisabled(!value.trim());
-        }); });
-      createRow.addButton((button) => {
-        button.setButtonText(t("settings.saveHabit")).setCta().setDisabled(!this.newHabitDraft.trim()).onClick(async () => {
+        });
+    });
+    createRow.addButton((button) => {
+      button.setButtonText(t("settings.saveHabit")).setCta().setDisabled(!this.newHabitDraft.trim()).onClick(async () => {
         let createdId: string | undefined;
         try {
           const created = createHabit(this.newHabitDraft, this.plugin.settings.habits);
@@ -437,23 +901,27 @@ export class EchoJournalSettingTab extends PluginSettingTab {
           if (createdId) this.plugin.settings.habits = this.plugin.settings.habits.filter((habit) => habit.habitId !== createdId);
           this.reportStatus("habit-create", error instanceof Error ? error.message : String(error), true);
         }
-        });
-        saveButton = button;
       });
-      createRow.addButton((button) => button.setButtonText(t("common.cancel")).onClick(() => {
-        this.newHabitDraft = "";
-        this.addingHabit = false;
-        this.refreshPreserving("new-habit");
-      }));
-    }
+      saveButton = button;
+    });
+    createRow.addButton((button) => button.setButtonText(t("common.cancel")).onClick(() => {
+      this.newHabitDraft = "";
+      this.addingHabit = false;
+      this.refreshPreserving("new-habit");
+    }));
+  }
 
-    const habitActionHolders: Array<{ habit: HabitDefinition; actionsEl: HTMLElement; statusKey: string }> = [];
-    for (const habit of [...this.plugin.settings.habits].sort((a, b) => a.order - b.order)) {
-      const habitStatusKey = `habit-${habit.habitId}`;
-      const row = new Setting(containerEl).setName(habit.label).setDesc(habit.status === "active" ? t("settings.using") : t("common.archived"));
-      this.attachInlineStatus(row, habitStatusKey);
-      if (habit.status !== "archived") {
-        row.addText((text) => { text.inputEl.dataset.echoFocusKey = `habit-${habit.habitId}-name`; text.setValue(habit.label).onChange(async (value) => {
+  private populateHabitRowSetting(
+    row: Setting,
+    habit: HabitDefinition,
+    habitStatusKey: string,
+    onActionHolder: (holder: { habit: HabitDefinition; actionsEl: HTMLElement; statusKey: string }) => void,
+  ): void {
+    this.attachInlineStatus(row, habitStatusKey);
+    if (habit.status !== "archived") {
+      row.addText((text) => {
+        text.inputEl.dataset.echoFocusKey = `habit-${habit.habitId}-name`;
+        text.setValue(habit.label).onChange(async (value) => {
           try {
             const next = validateNewHabitLabel(value, this.plugin.settings.habits.filter((candidate) => candidate !== habit).map((candidate) => candidate.label));
             const previous = habit.label;
@@ -466,121 +934,89 @@ export class EchoJournalSettingTab extends PluginSettingTab {
               this.reportStatus(habitStatusKey, t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), true);
             }
           } catch (error) { this.reportStatus(habitStatusKey, error instanceof Error ? error.message : String(error), true); }
-        }); });
-      }
-
-      const actionsEl = row.controlEl.createDiv({ cls: "echo-journal__habit-row-actions" });
-      this.renderHabitActions(actionsEl, habit, this.habitCheckCounts.get(habit.habitId) ?? 0, habitStatusKey);
-      habitActionHolders.push({ habit, actionsEl, statusKey: habitStatusKey });
-
-      if (habit.status !== "archived") {
-        const microRow = new Setting(containerEl).setClass("echo-journal__habit-micro-setting");
-        microRow.infoEl.remove();
-
-        this.renderHabitMicroField(microRow.controlEl, {
-          id: `echo-habit-${habit.habitId}-mini`,
-          label: t("settings.habitMiniLabel"),
-          tipTitle: t("settings.habitMiniTipTitle"),
-          tipBody: t("settings.habitMiniTipBody"),
-          placeholder: t("settings.habitMiniPlaceholder"),
-          value: habit.miniGoal ?? "",
-          maxLength: 80,
-          closeOtherTips: closeAllTips,
-          onCommit: async (nextValue, rollbackInput) => {
-            const previous = habit.miniGoal;
-            habit.miniGoal = nextValue || undefined;
-            try {
-              await this.plugin.saveSettings();
-              this.reportStatus(habitStatusKey, t("settings.habitDetailsSaved"));
-            } catch (error) {
-              habit.miniGoal = previous;
-              rollbackInput(previous ?? "");
-              this.reportStatus(habitStatusKey, t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), true);
-            }
-          },
-        });
-
-        this.renderHabitMicroField(microRow.controlEl, {
-          id: `echo-habit-${habit.habitId}-anchor`,
-          label: t("settings.habitAnchorLabel"),
-          tipTitle: t("settings.habitAnchorTipTitle"),
-          tipBody: t("settings.habitAnchorTipBody"),
-          placeholder: t("settings.habitAnchorPlaceholder"),
-          value: habit.anchor ?? "",
-          maxLength: 120,
-          closeOtherTips: closeAllTips,
-          onCommit: async (nextValue, rollbackInput) => {
-            const previous = habit.anchor;
-            habit.anchor = nextValue || undefined;
-            try {
-              await this.plugin.saveSettings();
-              this.reportStatus(habitStatusKey, t("settings.habitDetailsSaved"));
-            } catch (error) {
-              habit.anchor = previous;
-              rollbackInput(previous ?? "");
-              this.reportStatus(habitStatusKey, t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), true);
-            }
-          },
-        });
-      }
-    }
-
-    if (habitActionHolders.length > 0) {
-      const countSeq = ++this.habitCountSequence;
-      void this.plugin.journals.countHabitCheckIns().then((counts) => {
-        if (countSeq !== this.habitCountSequence || !containerEl.isConnected) return;
-        this.habitCheckCounts = counts;
-        for (const holder of habitActionHolders) {
-          this.renderHabitActions(holder.actionsEl, holder.habit, counts.get(holder.habit.habitId) ?? 0, holder.statusKey);
-        }
-      }).catch(() => undefined);
-    }
-
-    new Setting(containerEl).setName(t("settings.echoHeading")).setHeading();
-    new Setting(containerEl).setName(t("settings.anniversary")).addToggle((toggle) => toggle
-      .setValue(this.plugin.settings.anniversaryEchoEnabled).onChange(async (value) => {
-        this.plugin.settings.anniversaryEchoEnabled = value; await this.plugin.saveSettings();
-      }));
-    new Setting(containerEl).setName(t("settings.connected")).addToggle((toggle) => toggle
-      .setValue(this.plugin.settings.superEchoEnabled).onChange(async (value) => {
-        this.plugin.settings.superEchoEnabled = value; await this.plugin.saveSettings();
-      }));
-    new Setting(containerEl).setName(t("settings.summaryLength")).setDesc(t("settings.summaryLengthDesc"))
-      .addText((text) => {
-        text.inputEl.type = "number"; text.inputEl.min = "40"; text.inputEl.max = "300";
-        text.setValue(String(this.plugin.settings.summaryLength)).onChange(async (value) => {
-          const parsed = Number(value);
-          if (!Number.isInteger(parsed) || parsed < 40 || parsed > 300) return;
-          this.plugin.settings.summaryLength = parsed; await this.plugin.saveSettings();
         });
       });
+    }
 
-    this.renderAiEchoSettings(containerEl);
+    const actionsEl = row.controlEl.createDiv({ cls: "echo-journal__habit-row-actions" });
+    this.renderHabitActions(actionsEl, habit, this.habitCheckCounts.get(habit.habitId) ?? 0, habitStatusKey);
+    onActionHolder({ habit, actionsEl, statusKey: habitStatusKey });
+  }
 
-    new Setting(containerEl).setName(t("settings.exportHeading")).setHeading();
-    containerEl.createEl("p", { text: t("settings.exportDesc"), cls: "echo-journal__muted" });
-    const exportSetting = new Setting(containerEl);
+  private renderHabitMicroControls(controlEl: HTMLElement, habit: HabitDefinition, habitStatusKey: string): void {
+    const closeOtherTips = (exceptField?: HTMLElement): void => this.closeAllTips(exceptField);
+    this.renderHabitMicroField(controlEl, {
+      id: `echo-habit-${habit.habitId}-mini`,
+      label: t("settings.habitMiniLabel"),
+      tipTitle: t("settings.habitMiniTipTitle"),
+      tipBody: t("settings.habitMiniTipBody"),
+      placeholder: t("settings.habitMiniPlaceholder"),
+      value: habit.miniGoal ?? "",
+      maxLength: 80,
+      closeOtherTips,
+      onCommit: async (nextValue, rollbackInput) => {
+        const previous = habit.miniGoal;
+        habit.miniGoal = nextValue || undefined;
+        try {
+          await this.plugin.saveSettings();
+          this.reportStatus(habitStatusKey, t("settings.habitDetailsSaved"));
+        } catch (error) {
+          habit.miniGoal = previous;
+          rollbackInput(previous ?? "");
+          this.reportStatus(habitStatusKey, t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), true);
+        }
+      },
+    });
+
+    this.renderHabitMicroField(controlEl, {
+      id: `echo-habit-${habit.habitId}-anchor`,
+      label: t("settings.habitAnchorLabel"),
+      tipTitle: t("settings.habitAnchorTipTitle"),
+      tipBody: t("settings.habitAnchorTipBody"),
+      placeholder: t("settings.habitAnchorPlaceholder"),
+      value: habit.anchor ?? "",
+      maxLength: 120,
+      closeOtherTips,
+      onCommit: async (nextValue, rollbackInput) => {
+        const previous = habit.anchor;
+        habit.anchor = nextValue || undefined;
+        try {
+          await this.plugin.saveSettings();
+          this.reportStatus(habitStatusKey, t("settings.habitDetailsSaved"));
+        } catch (error) {
+          habit.anchor = previous;
+          rollbackInput(previous ?? "");
+          this.reportStatus(habitStatusKey, t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), true);
+        }
+      },
+    });
+  }
+
+  private populateExportSetting(exportSetting: Setting): void {
     exportSetting.addButton((button) => button.setButtonText(t("settings.exportCsv")).onClick(() => void this.export("csv")));
     exportSetting.addButton((button) => button.setButtonText(t("settings.exportJson")).onClick(() => void this.export("json")));
-    if (this.healthState !== "idle") this.openGroups.add("health");
-    const healthBody = this.createSettingsGroup(containerEl, "health", t("settings.groupHealthSummary"));
-    this.renderHealthSection(healthBody);
-    this.syncSettingLayoutClasses(containerEl);
   }
 
   private syncSettingLayoutClasses(root: HTMLElement): void {
-    for (const item of Array.from(root.querySelectorAll<HTMLElement>(".setting-item:not(.setting-item-heading)"))) {
+    const targets: HTMLElement[] = [];
+    if (root.matches(".setting-item:not(.setting-item-heading, .echo-journal__declarative-block)")) {
+      targets.push(root);
+    }
+    targets.push(...Array.from(root.querySelectorAll<HTMLElement>(".setting-item:not(.setting-item-heading, .echo-journal__declarative-block)")));
+    for (const item of targets) {
       const shouldStack = Boolean(item.querySelector('input:not([type="checkbox"]), select, button'));
       item.classList.toggle("echo-journal__setting-stacked", shouldStack);
     }
   }
 
-  private renderAiEchoSettings(container: HTMLElement): void {
+  private renderAiEchoSettings(container: HTMLElement, includeHeading = true): void {
     const ai = this.plugin.settings.aiEcho ?? defaultAiEchoSettings();
     this.plugin.settings.aiEcho = ai;
     const preset = getAiProviderPreset(ai.provider);
 
-    new Setting(container).setName(t("settings.aiHeading")).setHeading();
+    if (includeHeading) {
+      new Setting(container).setName(t("settings.aiHeading")).setHeading();
+    }
     container.createEl("p", { text: t("settings.aiDesc"), cls: "echo-journal__muted" });
 
     new Setting(container)
