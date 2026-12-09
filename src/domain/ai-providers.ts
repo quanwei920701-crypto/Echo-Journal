@@ -1,4 +1,5 @@
 import { isLocalDate } from "./date";
+import { daysBetweenDates, selectNonAdjacentEchoes } from "./echo";
 import type { AiEchoSettings, AiProviderId, JournalEntry, LocalDate } from "./models";
 import { displayMoodLabel } from "./moods";
 import { plainJournalText, rankSimilarDocuments, tokenizeDocument } from "./text-similarity";
@@ -340,7 +341,10 @@ export function selectAiCandidatePool(
   maxCandidates = 24,
 ): AiCandidateItem[] {
   const eligible = pool.filter(
-    (entry) => entry.path !== base.path && entry.date !== base.date && plainJournalText(entry.body).length >= 12,
+    (entry) =>
+      entry.path !== base.path
+      && daysBetweenDates(base.date, entry.date) >= 2
+      && plainJournalText(entry.body).length >= 12,
   );
   if (eligible.length === 0) return [];
 
@@ -413,7 +417,9 @@ export function buildAiEchoMessages(
   const baseExcerpt = cleanExcerpt(base.body, 600);
   const candidateLines = candidates.map((item) => {
     const mood = displayMoodLabel([], item.entry.frontmatter.mood_id, item.entry.frontmatter.mood_label, locale) || "-";
-    return `- [${item.entry.date}] (mood: ${mood}): ${item.excerpt}`;
+    const daysEarlier = daysBetweenDates(base.date, item.entry.date);
+    const timeHint = daysEarlier > 0 ? `${template.formatDaysEarlier(daysEarlier)}; ` : "";
+    return `- [${item.entry.date}] (${timeHint}mood: ${mood}): ${item.excerpt}`;
   });
   const user = [
     template.userIntro,
@@ -446,6 +452,7 @@ export function parseAiEchoResponse(
   rawText: string,
   allowedDates: ReadonlySet<LocalDate>,
   maxMatches = 3,
+  baseDate?: LocalDate,
 ): ParsedAiEchoMatch[] {
   const jsonText = extractJsonObject(rawText);
   if (!jsonText) return [];
@@ -471,7 +478,10 @@ export function parseAiEchoResponse(
     if (!cue && !quote) continue;
     seen.add(date);
     results.push({ date, quote, cue });
-    if (results.length >= maxMatches) break;
+    if (!baseDate && results.length >= maxMatches) break;
+  }
+  if (baseDate) {
+    return selectNonAdjacentEchoes(results, (item) => item.date, baseDate, maxMatches);
   }
   return results;
 }

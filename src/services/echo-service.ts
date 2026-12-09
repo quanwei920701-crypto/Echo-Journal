@@ -1,6 +1,8 @@
 import {
   daysBetweenDates,
   findFollowupEntries,
+  isPastEchoDate,
+  selectNonAdjacentEchoes,
   type EchoKind,
   type EchoMatch,
   type EchoReason,
@@ -61,6 +63,7 @@ export class EchoService {
         windowDays: 7,
         maxCount: 3,
         excludeDate: baseDate,
+        beforeDate: baseDate,
       });
       const followups = rawFollowups.length > 0 && typeof this.journals.hydrateBodies === "function"
         ? await this.journals.hydrateBodies(rawFollowups)
@@ -79,10 +82,17 @@ export class EchoService {
     parsed: ReadonlyArray<{ readonly date: string; readonly quote: string; readonly cue: string }>,
   ): EchoMatch[] {
     const byDate = new Map(pool.map((item) => [item.date, item]));
-    const resonances: EchoMatch[] = [];
+    const candidates: EchoMatch[] = [];
     for (const item of parsed) {
       const matchedEntry = byDate.get(item.date);
-      if (!matchedEntry || matchedEntry.path === hydratedBase.path || anniversaryDates.has(item.date)) continue;
+      if (
+        !matchedEntry
+        || matchedEntry.path === hydratedBase.path
+        || !isPastEchoDate(hydratedBase.date, matchedEntry.date)
+        || anniversaryDates.has(item.date)
+      ) {
+        continue;
+      }
       const reasons: EchoReason[] = [{ kind: "ai-semantic" }];
       if (
         hydratedBase.source !== "external"
@@ -92,17 +102,17 @@ export class EchoService {
       ) {
         reasons.push({ kind: "same-mood", moodId: hydratedBase.frontmatter.mood_id });
       }
-      resonances.push({
+      candidates.push({
         entry: matchedEntry,
         daysDelta: daysBetweenDates(hydratedBase.date, matchedEntry.date),
         reasons,
         highlightTerms: [],
-        score: 100 - resonances.length,
+        score: 100 - candidates.length,
         aiCue: item.cue || undefined,
         aiQuote: item.quote || undefined,
       });
     }
-    return resonances;
+    return selectNonAdjacentEchoes(candidates, (match) => match.entry.date, hydratedBase.date, 3);
   }
 
   /**
@@ -188,7 +198,8 @@ export class EchoService {
 
     if (resonancesRaw.length === 0) {
       const offlineMatches = await this.findSuperMatches(hydratedBase, pool);
-      resonancesRaw = offlineMatches.filter((item) => !anniversaryDates.has(item.entry.date));
+      const nonAnniversary = offlineMatches.filter((item) => !anniversaryDates.has(item.entry.date));
+      resonancesRaw = selectNonAdjacentEchoes(nonAnniversary, (item) => item.entry.date, hydratedBase.date, 6);
     }
 
     const [anniversaries, resonances] = await Promise.all([
@@ -268,7 +279,7 @@ export class EchoService {
     const matches: EchoMatch[] = [];
 
     for (const entry of pool) {
-      if (entry.path === base.path || entry.date === base.date) continue;
+      if (entry.path === base.path || !isPastEchoDate(base.date, entry.date)) continue;
       if (entry.source === "external" || entry.frontmatter.mood_id !== baseMood) continue;
       const sharedTags = entry.tags.filter((tag) => baseTags.has(tag));
       const reasons: EchoReason[] = [{ kind: "same-mood", moodId: baseMood }];
@@ -290,10 +301,10 @@ export class EchoService {
     const matches: EchoMatch[] = [];
 
     for (const entry of pool) {
-      if (entry.path === base.path || entry.date === base.date) continue;
+      if (entry.path === base.path || !isPastEchoDate(base.date, entry.date)) continue;
       if (entry.date.slice(5) !== baseMonthDay) continue;
       const candYear = Number(entry.date.slice(0, 4));
-      if (candYear === baseYear) continue;
+      if (candYear >= baseYear) continue;
       const reasons: EchoReason[] = [{ kind: "anniversary", yearsDelta: baseYear - candYear }];
       if (
         base.source !== "external"
@@ -336,7 +347,7 @@ export class EchoService {
     const matches: EchoMatch[] = [];
 
     for (const entry of hydratedPool) {
-      if (entry.path === hydratedBase.path || entry.date === hydratedBase.date) continue;
+      if (entry.path === hydratedBase.path || !isPastEchoDate(hydratedBase.date, entry.date)) continue;
       const sharedTags = entry.tags.filter((tag) => baseTags.has(tag));
       const directlyLinked = hydratedBase.links.includes(entry.path) || entry.links.includes(hydratedBase.path);
       const textMatch = textMatches.get(entry.path);

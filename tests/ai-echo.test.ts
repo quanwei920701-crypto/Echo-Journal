@@ -25,7 +25,7 @@ import {
   type AiMemoryRecord,
   type CachedAiEchoResult,
 } from "../src/domain/ai-memory";
-import { findFollowupEntries } from "../src/domain/echo";
+import { findFollowupEntries, selectNonAdjacentEchoes } from "../src/domain/echo";
 import { rankSimilarDocuments, tokenizeDocument } from "../src/domain/text-similarity";
 import { EchoService } from "../src/services/echo-service";
 import { DEFAULT_SETTINGS, migrateSettings } from "../src/services/settings";
@@ -609,5 +609,136 @@ describe("AI memory pre-indexing, persistent LRU cache, and instant progressive 
     const curated = await echoService.findCurated(base);
     assert.equal(curated.engine, "offline");
     assert.equal(aiFindCalled, false);
+  });
+});
+
+describe("Past-only chronological direction and non-adjacent echo spacing (v1.0.3)", () => {
+  it("never surfaces future entries (after base date) across offline, anniversary, memory, AI candidate pool, AI parser, or follow-ups", async () => {
+    const base = entry("2026-10-21", "angry", {
+      tags: ["family"],
+      body: "今天看到奶奶吃饭说晚上不吃肉，只吃青菜红薯，不知为了健康完全放弃口腹之欲是否值得。",
+    });
+    const earlierMatch = entry("2026-10-18", "angry", {
+      tags: ["family"],
+      body: "陪奶奶吃晚饭聊起忌口和青菜红薯，心里也反复琢磨口腹之欲与健康。",
+    });
+    const futureAfterBase = entry("2026-11-29", "happy", {
+      tags: ["family"],
+      body: "今天给奶奶做饭三个菜全部吃光，青菜红薯也吃得很开心。",
+    });
+    const followupPast = entry("2026-10-20", "calm", {
+      body: "两天后又去看奶奶，聊起吃饭的事轻松了许多。",
+    });
+    const followupAfterBase = entry("2026-10-22", "happy", {
+      body: "基准日之后的记录，绝不应作为 10 月 18 日回响的后续出现。",
+    });
+    const futureAnniversary = entry("2027-10-21", "calm", {
+      body: "明年同月同日，绝不应出现在 2026-10-21 的往年今日中。",
+    });
+    const pastAnniversary = entry("2025-10-21", "calm", {
+      body: "去年今天傍晚在家炖了一锅汤。",
+    });
+
+    const pool = [base, earlierMatch, futureAfterBase, followupPast, followupAfterBase, futureAnniversary, pastAnniversary];
+
+    // 1. AI candidate pool must exclude future dates and 1-day-adjacent yesterday (2026-10-20)
+    const aiPool = selectAiCandidatePool(base, pool, 10);
+    assert.equal(aiPool.some((item) => item.entry.date >= base.date), false);
+    assert.equal(aiPool.some((item) => item.entry.date === "2026-10-20"), false);
+    assert.equal(aiPool.some((item) => item.entry.date === "2026-10-18"), true);
+
+    // 2. Memory card ranking must exclude future dates and 1-day-adjacent yesterday
+    const memories: Record<string, AiMemoryRecord> = {
+      [base.path]: { path: base.path, date: base.date, mtime: 1, themes: ["奶奶吃饭", "口腹之欲"], emotion: "烦躁", gist: "思考健康与口腹之欲", bestQuote: "", indexedAt: "2026-12-01T00:00:00Z" },
+      [earlierMatch.path]: { path: earlierMatch.path, date: earlierMatch.date, mtime: 1, themes: ["奶奶吃饭", "口腹之欲"], emotion: "烦躁", gist: "聊起忌口", bestQuote: "", indexedAt: "2026-12-01T00:00:00Z" },
+      [followupPast.path]: { path: followupPast.path, date: followupPast.date, mtime: 1, themes: ["奶奶吃饭", "口腹之欲"], emotion: "平静", gist: "昨天刚写", bestQuote: "", indexedAt: "2026-12-01T00:00:00Z" },
+      [futureAfterBase.path]: { path: futureAfterBase.path, date: futureAfterBase.date, mtime: 1, themes: ["奶奶吃饭", "口腹之欲"], emotion: "开心", gist: "未来三个菜吃光", bestQuote: "", indexedAt: "2026-12-01T00:00:00Z" },
+    };
+    const memMatches = rankMemoryMatches(base, memories[base.path], pool, memories, 6);
+    assert.deepEqual(memMatches.map((item) => item.entry.date), ["2026-10-18"]);
+
+    // 3. Offline EchoService + curated AI defense-in-depth + followups capped before baseDate
+    const fakeAiReturningFuture = {
+      isConfigured: () => true,
+      findSemanticMatches: async () => ({
+        status: "ok" as const,
+        matches: [
+          { date: "2026-11-29", quote: "三个菜全部吃光", cue: "错误未来日期" },
+          { date: "2026-10-20", quote: "两天后又去看奶奶", cue: "紧邻基准日前一天" },
+          { date: "2026-10-18", quote: "聊起忌口和青菜红薯", cue: "10月18日已有类似思考，三天后再次浮现。" },
+        ],
+      }),
+    };
+    const service = new EchoService(
+      {
+        listEchoEntries: async () => pool,
+        listEntries: async () => pool,
+        hydrateBodies: async (items: typeof pool) => items,
+      } as never,
+      () => DEFAULT_SETTINGS,
+      fakeAiReturningFuture as never,
+    );
+
+    const anniversaries = await service.find(base, "anniversary");
+    assert.deepEqual(anniversaries.map((item) => item.date), ["2025-10-21"]);
+
+    const superMatches = await service.find(base, "super");
+    assert.equal(superMatches.some((item) => item.date >= base.date), false);
+
+    const curated = await service.findCurated(base);
+    assert.deepEqual(curated.anniversaries.map((item) => item.entry.date), ["2025-10-21"]);
+    assert.deepEqual(curated.resonances.map((item) => item.entry.date), ["2026-10-18"]);
+    assert.deepEqual(curated.resonances[0]?.followups?.map((item) => item.date), ["2026-10-20"]);
+  });
+
+  it("enforces non-consecutive date spacing on Dec 1 anchor with 11-01, 11-08, 11-27, 11-28, and 11-30 candidates", () => {
+    const baseDate = "2026-12-01";
+    const allowed = new Set(["2026-11-01", "2026-11-08", "2026-11-27", "2026-11-28", "2026-11-30"]);
+    const rawForward = JSON.stringify({
+      matches: [
+        { date: "2026-11-01", quote: "q1", cue: "c1" },
+        { date: "2026-11-08", quote: "q2", cue: "c2" },
+        { date: "2026-11-27", quote: "q3", cue: "c3" },
+        { date: "2026-11-28", quote: "q4", cue: "c4" },
+        { date: "2026-11-30", quote: "q5", cue: "c5" },
+      ],
+    });
+    assert.deepEqual(
+      parseAiEchoResponse(rawForward, allowed, 3, baseDate).map((item) => item.date),
+      ["2026-11-01", "2026-11-08", "2026-11-27"],
+    );
+
+    const rawReverse = JSON.stringify({
+      matches: [
+        { date: "2026-11-30", quote: "q5", cue: "c5" },
+        { date: "2026-11-28", quote: "q4", cue: "c4" },
+        { date: "2026-11-27", quote: "q3", cue: "c3" },
+        { date: "2026-11-08", quote: "q2", cue: "c2" },
+        { date: "2026-11-01", quote: "q1", cue: "c1" },
+      ],
+    });
+    assert.deepEqual(
+      parseAiEchoResponse(rawReverse, allowed, 3, baseDate).map((item) => item.date),
+      ["2026-11-28", "2026-11-08", "2026-11-01"],
+    );
+
+    assert.deepEqual(
+      selectNonAdjacentEchoes(["2026-11-30", "2026-11-28", "2026-11-27", "2026-11-08", "2026-11-01"], (d) => d, baseDate, 3),
+      ["2026-11-28", "2026-11-08", "2026-11-01"],
+    );
+  });
+
+  it("includes chronological direction, days-earlier hints, and non-consecutive date rules in bilingual AI prompts", () => {
+    const base = entry("2026-12-01", "calm", { body: "整理这一年的工作复盘和阅读笔记。" });
+    const cand = entry("2026-11-01", "calm", { body: "开始重新规划阅读和复盘节奏。" });
+    const zh = buildAiEchoMessages(base, [{ entry: cand, excerpt: cand.body }], "zh-CN");
+    const en = buildAiEchoMessages(base, [{ entry: cand, excerpt: cand.body }], "en");
+
+    assert.match(zh.system, /不连续日期原则/);
+    assert.match(zh.system, /严禁颠倒先后因果/);
+    assert.match(zh.user, /早于基准日 30 天/);
+    assert.match(en.system, /Non-consecutive date rule/);
+    assert.match(en.system, /never reverse cause and effect/i);
+    assert.match(en.user, /30 days earlier/);
   });
 });

@@ -5,6 +5,7 @@ export interface AiPromptTemplate {
   readonly userIntro: string;
   readonly candidatesHeading: string;
   readonly instructions: string;
+  readonly formatDaysEarlier: (days: number) => string;
 }
 
 export interface AiMemoryBatchPromptTemplate {
@@ -16,32 +17,36 @@ export interface AiMemoryBatchPromptTemplate {
 const EN_AI_PROMPT: AiPromptTemplate = {
   system: [
     "You are a quiet, objective personal journal echo selector for Echo-Journal.",
-    "Given a user's anchor journal entry and a list of candidate past journal excerpts, select 0 to 3 past entries that share genuine emotional, situational, or thematic resonance with the anchor entry.",
+    "Given an anchor journal entry (which may be a past date, not necessarily today) and a list of strictly earlier candidate journal excerpts, select 0 to 3 earlier entries that share genuine emotional, situational, or thematic resonance with the anchor entry.",
     "Rules:",
     "1. Prefer deep situational or emotional resonance over superficial shared words.",
     "2. Never force weak matches: if no candidate genuinely resonates, return {\"matches\": []}.",
-    "3. Every selected date MUST exactly match one of the candidate dates provided.",
-    "4. For each match, extract a short faithful verbatim quote (max 120 characters) from the candidate excerpt, and write ONE calm, objective, non-preachy sentence (max 90 characters) explaining the connection without giving life advice.",
-    "5. Reply with strict JSON only: {\"matches\": [{\"date\": \"YYYY-MM-DD\", \"quote\": \"...\", \"cue\": \"...\"}]}",
+    "3. Every selected date MUST strictly come from the candidate list and MUST be earlier than the anchor date.",
+    "4. Non-consecutive date rule: NEVER select the day immediately before the anchor date (1 day apart). If more than 3 candidates resonate (or whenever multiple candidates fall on consecutive calendar days), do NOT pick adjacent/consecutive dates—keep at least 2 days between any two selected dates (choose only the single strongest entry from any consecutive run).",
+    "5. Chronological accuracy in cue: For each match, extract a short faithful verbatim quote (max 120 characters) from the candidate excerpt, and write ONE calm, objective, non-preachy sentence (max 90 characters) explaining the connection. Always respect the real timeline: the candidate entry happened EARLIER than the anchor entry—never reverse cause and effect, and do not casually call a historical anchor date 'today'.",
+    "6. Reply with strict JSON only: {\"matches\": [{\"date\": \"YYYY-MM-DD\", \"quote\": \"...\", \"cue\": \"...\"}]}",
   ].join("\n"),
   userIntro: "Anchor journal entry:",
-  candidatesHeading: "Candidate past journal entries:",
+  candidatesHeading: "Earlier candidate journal entries (all strictly before the anchor date):",
   instructions: "Return strict JSON only in English.",
+  formatDaysEarlier: (days) => (days === 1 ? "1 day earlier" : `${days} days earlier`),
 };
 
 const ZH_CN_AI_PROMPT: AiPromptTemplate = {
   system: [
-    "你是回响日记（Echo-Journal）的私密回顾助手。你的任务是从用户的过往日记候选中，挑出 0 到 3 篇与基准日记在情绪处境、人生课题或心境脉络上真正产生共鸣的旧日记。",
+    "你是回响日记（Echo-Journal）的私密回顾助手。你的任务是从严格早于基准日记的过往候选中，挑出 0 到 3 篇与基准日记在情绪处境、人生课题或心境脉络上真正产生共鸣的更早日记。",
     "严格遵守以下规则：",
     "1. 优先选择情绪、处境或心境呼应的过往记录，不要仅仅因为出现同一个日常词（如散步、咖啡、上班）就强行凑数。",
     "2. 宁缺毋滥：如果没有真正契合的过往日记，直接返回 {\"matches\": []}。",
-    "3. 返回的每个 date 必须严格来自候选列表中的真实日期，绝不能编造日期。",
-    "4. 每篇命中提供：quote（从该篇候选原文中忠实摘录 1～2 句最打动人的原话，不超过 90 字）和 cue（用 1 句克制、客观、不鸡汤、不评价也不给人生建议的话点出今天与那天的联系，不超过 65 字）。",
-    "5. 仅输出合法 JSON，不要输出任何额外解释：{\"matches\": [{\"date\": \"YYYY-MM-DD\", \"quote\": \"...\", \"cue\": \"...\"}]}",
+    "3. 返回的每个 date 必须严格来自候选列表中的真实日期，且必须早于基准日记日期，绝不能编造日期。",
+    "4. 不连续日期原则：不要选择紧邻基准日记的前一天（仅相差 1 天）；当符合共鸣的候选较多（尤其超过 3 篇）或存在连续相邻日期时，不要同时选择连续日期的日记，任意两篇被选中的日记之间至少间隔 2 天（连续日期中只保留共鸣最强的一篇）。",
+    "5. 严格遵守时间先后逻辑：每篇命中提供 quote（从该篇候选原文中忠实摘录 1～2 句最打动人的原话，不超过 90 字）和 cue（用 1 句克制、客观、不鸡汤、不评价也不给人生建议的话点出两天的联系，不超过 65 字）。注意基准日记可能是历史上的某一天（不一定是现实中的“今天”），候选日记永远发生在基准日记之前——必须按真实时间顺序描述（先发生候选日记，后发生基准日记），严禁颠倒先后因果，也不要把非今天的基准日机械称作“今天”。",
+    "6. 仅输出合法 JSON，不要输出任何额外解释：{\"matches\": [{\"date\": \"YYYY-MM-DD\", \"quote\": \"...\", \"cue\": \"...\"}]}",
   ].join("\n"),
   userIntro: "基准日记：",
-  candidatesHeading: "过往候选日记列表：",
+  candidatesHeading: "更早的过往候选日记列表（均严格早于基准日记）：",
   instructions: "请仅用简体中文输出严格 JSON。",
+  formatDaysEarlier: (days) => `早于基准日 ${days} 天`,
 };
 
 const EN_MEMORY_BATCH_PROMPT: AiMemoryBatchPromptTemplate = {

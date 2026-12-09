@@ -1,4 +1,5 @@
 import { Notice, requestUrl, type App } from "obsidian";
+import { daysBetweenDates, selectNonAdjacentEchoes } from "../domain/echo";
 import {
   buildAiMemoryBatchMessages,
   emptyAiMemoryCache,
@@ -302,12 +303,13 @@ export class AiEchoService {
     await this.ensureLoaded();
     if (Object.keys(this.doc.memories).length === 0) return [];
     const baseMemory = this.doc.memories[base.path];
-    return rankMemoryMatches(base, baseMemory, pool, this.doc.memories, 6);
+    const ranked = rankMemoryMatches(base, baseMemory, pool, this.doc.memories, 12);
+    return selectNonAdjacentEchoes(ranked, (item) => item.entry.date, base.date, 6);
   }
 
   private buildEchoCacheKey(base: JournalEntry, aiSettings: AiEchoSettings): string {
     const locale = getLocale();
-    return `${base.mtime}:${aiSettings.provider}:${aiSettings.model}:${locale}`;
+    return `${base.mtime}:${aiSettings.provider}:${aiSettings.model}:${locale}:v2`;
   }
 
   async getCachedSemanticMatches(
@@ -320,8 +322,13 @@ export class AiEchoService {
     const key = this.buildEchoCacheKey(base, aiSettings);
     const cached = this.doc.echoResults[base.path];
     if (!cached || cached.cacheKey !== key) return null;
-    const validDates = new Set(pool.map((item) => item.date));
-    return cached.matches.filter((item) => validDates.has(item.date));
+    const validDates = new Set(
+      pool
+        .filter((item) => daysBetweenDates(base.date, item.date) >= 2)
+        .map((item) => item.date),
+    );
+    const validMatches = cached.matches.filter((item) => validDates.has(item.date));
+    return selectNonAdjacentEchoes(validMatches, (item) => item.date, base.date, 3);
   }
 
   private buildCompactCandidates(
@@ -420,7 +427,7 @@ export class AiEchoService {
         const payload: unknown = response.json ?? JSON.parse(response.text);
         const rawText = extractAiChatText(preset.protocol, payload);
         const allowedDates = new Set<LocalDate>(candidates.map((item) => item.entry.date));
-        const parsed = parseAiEchoResponse(rawText, allowedDates, 3);
+        const parsed = parseAiEchoResponse(rawText, allowedDates, 3, base.date);
         this.doc = {
           ...this.doc,
           echoResults: pruneEchoResultCache({

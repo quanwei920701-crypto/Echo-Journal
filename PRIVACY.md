@@ -2,7 +2,7 @@
 
 [简体中文](PRIVACY.zh-CN.md)
 
-This notice describes **Echo-Journal** (v1.0.2).
+This notice describes **Echo-Journal** (v1.0.3).
 
 ## Local Data Access
 

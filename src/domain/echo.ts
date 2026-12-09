@@ -37,20 +37,56 @@ export function daysBetweenDates(baseDate: LocalDate, candidateDate: LocalDate):
   return Math.round((baseUtc - candUtc) / MS_PER_DAY);
 }
 
+export function isPastEchoDate(baseDate: LocalDate, candidateDate: LocalDate): boolean {
+  return candidateDate < baseDate;
+}
+
+/**
+ * Selects up to `maxCount` echo items in priority order while enforcing:
+ * 1. Strictly earlier than `baseDate` and not immediately adjacent (gap >= `minGapDays`, default 2 days).
+ * 2. No two selected echoes fall on consecutive calendar days (pairwise gap >= `minGapDays`).
+ */
+export function selectNonAdjacentEchoes<T>(
+  items: readonly T[],
+  getDate: (item: T) => LocalDate,
+  baseDate: LocalDate,
+  maxCount: number,
+  minGapDays = 2,
+): T[] {
+  if (maxCount <= 0) return [];
+  const selected: T[] = [];
+  const selectedDates: LocalDate[] = [];
+  for (const item of items) {
+    const candidateDate = getDate(item);
+    const deltaFromBase = daysBetweenDates(baseDate, candidateDate);
+    if (deltaFromBase < minGapDays) continue;
+    const touchesSelected = selectedDates.some(
+      (pickedDate) => Math.abs(daysBetweenDates(pickedDate, candidateDate)) < minGapDays,
+    );
+    if (touchesSelected) continue;
+    selected.push(item);
+    selectedDates.push(candidateDate);
+    if (selected.length >= maxCount) break;
+  }
+  return selected;
+}
+
 /**
  * Returns chronological follow-up entries written within (targetDate, targetDate + windowDays]
  * for the "What happened in the next 7 days" rearview mirror.
+ * When `beforeDate` is provided, never surfaces entries on or after `beforeDate`.
  */
 export function findFollowupEntries(
   targetDate: LocalDate,
   pool: readonly JournalEntry[],
-  options: { windowDays?: number; maxCount?: number; excludeDate?: LocalDate } = {},
+  options: { windowDays?: number; maxCount?: number; excludeDate?: LocalDate; beforeDate?: LocalDate } = {},
 ): JournalEntry[] {
   const windowDays = options.windowDays ?? 7;
   const maxCount = options.maxCount ?? 3;
   const matches: JournalEntry[] = [];
   for (const entry of pool) {
     if (options.excludeDate && entry.date === options.excludeDate) continue;
+    if (options.beforeDate && entry.date >= options.beforeDate) continue;
     const delta = daysBetweenDates(entry.date, targetDate);
     if (delta >= 1 && delta <= windowDays) {
       matches.push(entry);
@@ -62,12 +98,12 @@ export function findFollowupEntries(
 }
 
 export function echoMatches(kind: EchoKind, base: JournalEntry, candidate: JournalEntry): boolean {
-  if (candidate.path === base.path || candidate.date === base.date) return false;
+  if (candidate.path === base.path || !isPastEchoDate(base.date, candidate.date)) return false;
   if (kind === "mood") {
     if (candidate.source === "external" || base.source === "external") return false;
     return Boolean(base.frontmatter.mood_id && candidate.frontmatter.mood_id === base.frontmatter.mood_id);
   }
-  if (kind === "anniversary") return base.date.slice(5) === candidate.date.slice(5) && base.date.slice(0, 4) !== candidate.date.slice(0, 4);
+  if (kind === "anniversary") return base.date.slice(5) === candidate.date.slice(5) && candidate.date.slice(0, 4) < base.date.slice(0, 4);
   const sharedTag = base.tags.some((tag) => candidate.tags.includes(tag));
   const linked = base.links.includes(candidate.path) || candidate.links.includes(base.path);
   return sharedTag || linked;

@@ -374,7 +374,7 @@ export function rankMemoryMatches(
   const results: MemoryEchoCandidate[] = [];
 
   for (const entry of pool) {
-    if (entry.path === base.path || entry.date === base.date) continue;
+    if (entry.path === base.path || daysBetweenDates(base.date, entry.date) < 2) continue;
     const memory = memories[entry.path];
     if (!memory || memory.skipped) continue;
 
