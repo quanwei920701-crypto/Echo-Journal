@@ -1,5 +1,5 @@
-import { ItemView, Modal, Notice, Setting, TFile, setIcon } from "obsidian";
-import { formatLocalDate, fullDate, parseLocalDate, todayLocal } from "../domain/date";
+import { ItemView, MarkdownView, Modal, Notice, Setting, TFile, setIcon } from "obsidian";
+import { addDays, formatLocalDate, fullDate, parseLocalDate, todayLocal } from "../domain/date";
 import { monthGrid } from "../domain/calendar-navigation";
 import { validateExternalDailyNotesFolder } from "../domain/external-daily-notes";
 import type { HistoricalImportPlan, HistoricalImportResult } from "../domain/journal-import";
@@ -10,6 +10,7 @@ import { habitDayState } from "../domain/reflections";
 import { moodLabelChoices, sortedMoods } from "../domain/moods";
 import type { HabitDefinition, LocalDate, MoodAppearance } from "../domain/models";
 import type { EchoJournalPluginApi } from "../plugin-api";
+import { DuplicateJournalDateError, type ChangeEntryDateInspection, type ChangeEntryDateResult } from "../services/journal-service";
 import { createMoodColorPicker, createMoodIconPicker } from "./mood-pickers";
 import { HOME_VIEW } from "./view-constants";
 import { VaultFolderPickerModal } from "./folder-picker";
@@ -1256,5 +1257,210 @@ export class ConfirmActionModal extends Modal {
       this.options.resolve(false);
     }
     this.contentEl.empty();
+  }
+}
+
+export interface ChangeEntryDateModalOptions {
+  view?: MarkdownView;
+  onChanged?: (result: ChangeEntryDateResult) => void | Promise<void>;
+}
+
+export class ChangeEntryDateModal extends Modal {
+  private submitting = false;
+  private inspectSequence = 0;
+  private inspectTimer: number | undefined;
+  private dateInputEl: HTMLInputElement | undefined;
+  private previewEl: HTMLElement | undefined;
+  private mergeNoteEl: HTMLElement | undefined;
+  private errorEl: HTMLElement | undefined;
+  private confirmBtn: HTMLButtonElement | undefined;
+
+  constructor(
+    private readonly plugin: EchoJournalPluginApi,
+    private readonly file: TFile,
+    private readonly currentDate: LocalDate,
+    private readonly options: ChangeEntryDateModalOptions = {},
+  ) {
+    super(plugin.app);
+    this.setTitle(t("changeDate.title"));
+  }
+
+  close(): void {
+    if (this.submitting) return;
+    super.close();
+  }
+
+  onOpen(): void {
+    this.modalEl.addClass("echo-journal__change-date-modal");
+    this.contentEl.addClass("echo-journal", "echo-journal__change-date-body");
+
+    this.contentEl.createEl("p", {
+      text: t("changeDate.intro", { date: fullDate(this.currentDate) }),
+      cls: "echo-journal__muted",
+    });
+
+    const today = todayLocal();
+    const defaultTarget = addDays(this.currentDate, -1);
+
+    const setting = new Setting(this.contentEl).setName(t("changeDate.targetLabel"));
+    const input = setting.controlEl.createEl("input", {
+      type: "date",
+      cls: "echo-journal__change-date-input",
+      attr: {
+        max: today,
+        "aria-label": t("changeDate.targetLabel"),
+      },
+    });
+    input.value = defaultTarget;
+    this.dateInputEl = input;
+
+    this.previewEl = this.contentEl.createDiv({ cls: "echo-journal__change-date-preview echo-journal__path" });
+    this.previewEl.hidden = true;
+
+    this.mergeNoteEl = this.contentEl.createDiv({
+      cls: "echo-journal__change-date-merge-note",
+      attr: { role: "status", "aria-live": "polite" },
+    });
+    this.mergeNoteEl.hidden = true;
+
+    this.errorEl = this.contentEl.createDiv({
+      cls: "echo-journal__field-error",
+      attr: { role: "alert", "aria-live": "assertive" },
+    });
+    this.errorEl.hidden = true;
+
+    const actions = this.contentEl.createDiv({ cls: "echo-journal__modal-actions" });
+    const cancelBtn = actions.createEl("button", { text: t("common.cancel"), attr: { type: "button" } });
+    cancelBtn.addEventListener("click", () => this.close());
+
+    const confirmBtn = actions.createEl("button", {
+      text: t("changeDate.confirm"),
+      cls: "mod-cta",
+      attr: { type: "button" },
+    });
+    confirmBtn.disabled = true;
+    this.confirmBtn = confirmBtn;
+
+    const scheduleInspect = (immediate = false): void => {
+      if (this.inspectTimer !== undefined) {
+        window.clearTimeout(this.inspectTimer);
+        this.inspectTimer = undefined;
+      }
+      if (immediate) {
+        void this.runInspection();
+      } else {
+        this.inspectTimer = window.setTimeout(() => {
+          this.inspectTimer = undefined;
+          void this.runInspection();
+        }, 80);
+      }
+    };
+
+    input.addEventListener("input", () => scheduleInspect(false));
+    input.addEventListener("change", () => scheduleInspect(true));
+    confirmBtn.addEventListener("click", () => void this.submit());
+
+    scheduleInspect(true);
+    window.requestAnimationFrame(() => input.focus());
+  }
+
+  onClose(): void {
+    if (this.inspectTimer !== undefined) {
+      window.clearTimeout(this.inspectTimer);
+      this.inspectTimer = undefined;
+    }
+    this.inspectSequence += 1;
+    this.contentEl.empty();
+  }
+
+  private async runInspection(): Promise<ChangeEntryDateInspection | null> {
+    const candidate = this.dateInputEl?.value.trim() ?? "";
+    const sequence = ++this.inspectSequence;
+    if (this.confirmBtn) this.confirmBtn.disabled = true;
+    if (this.previewEl) this.previewEl.hidden = true;
+    if (this.mergeNoteEl) this.mergeNoteEl.hidden = true;
+    if (this.errorEl) {
+      this.errorEl.hidden = true;
+      this.errorEl.setText("");
+    }
+    let inspection: ChangeEntryDateInspection;
+    try {
+      inspection = await this.plugin.journals.inspectDateChange(this.file, this.currentDate, candidate);
+    } catch (error) {
+      if (sequence !== this.inspectSequence) return null;
+      if (this.errorEl) {
+        this.errorEl.setText(error instanceof Error ? error.message : String(error));
+        this.errorEl.hidden = false;
+      }
+      return null;
+    }
+    if (sequence !== this.inspectSequence) return null;
+    if (!inspection.ok) {
+      if (this.errorEl) {
+        this.errorEl.setText(inspection.message);
+        this.errorEl.hidden = false;
+      }
+      return inspection;
+    }
+    if (this.previewEl) {
+      this.previewEl.setText(t("changeDate.previewPath", { path: inspection.targetPath }));
+      this.previewEl.hidden = false;
+    }
+    if (inspection.mergesRecordOnly && this.mergeNoteEl) {
+      const noteText = inspection.targetRecordOnlyDoneCount > 0
+        ? tn("changeDate.mergeHabitNoteOne", "changeDate.mergeHabitNote", inspection.targetRecordOnlyDoneCount)
+        : t("changeDate.mergeHabitNoteGeneric");
+      this.mergeNoteEl.setText(noteText);
+      this.mergeNoteEl.hidden = false;
+    }
+    if (this.confirmBtn && !this.submitting) {
+      this.confirmBtn.disabled = false;
+    }
+    return inspection;
+  }
+
+  private async submit(): Promise<void> {
+    if (this.submitting) return;
+    const candidate = this.dateInputEl?.value.trim() ?? "";
+    const inspection = await this.runInspection();
+    if (!inspection || !inspection.ok) {
+      if (inspection && !inspection.ok && inspection.reason === "duplicate_target" && inspection.duplicateFiles) {
+        this.plugin.showDuplicateFiles(inspection.duplicateFiles);
+      }
+      return;
+    }
+    this.submitting = true;
+    if (this.dateInputEl) this.dateInputEl.disabled = true;
+    if (this.confirmBtn) {
+      this.confirmBtn.disabled = true;
+      this.confirmBtn.setText(t("changeDate.moving"));
+    }
+    try {
+      const result = await this.plugin.changeEntryDate(this.file, this.currentDate, candidate, {
+        view: this.options.view,
+      });
+      new Notice(
+        result.mergedRecordOnly
+          ? t("changeDate.doneMerged", { date: fullDate(result.targetDate) })
+          : t("changeDate.done", { date: fullDate(result.targetDate) }),
+      );
+      this.submitting = false;
+      await this.options.onChanged?.(result);
+      super.close();
+    } catch (error) {
+      this.submitting = false;
+      if (this.dateInputEl) this.dateInputEl.disabled = false;
+      if (this.confirmBtn) {
+        this.confirmBtn.disabled = false;
+        this.confirmBtn.setText(t("changeDate.confirm"));
+      }
+      if (error instanceof DuplicateJournalDateError) {
+        this.plugin.showDuplicateFiles(error.files);
+      }
+      if (this.errorEl) {
+        this.errorEl.setText(error instanceof Error ? error.message : String(error));
+        this.errorEl.hidden = false;
+      }
+    }
   }
 }

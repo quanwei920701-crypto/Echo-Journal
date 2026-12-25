@@ -456,4 +456,22 @@ describe("QA regression tests (v0.8.0 real-device fixes)", () => {
     assert.match(readFileSync("CONTRIBUTING.md", "utf8"), /# Contributing to Echo-Journal/);
     assert.match(releaseWorkflow, /actions\/attest-build-provenance@v2/);
   });
+
+  it("wires selected-date home CTA, editor today/backfill badge, stale-cache guard, and ChangeEntryDateModal", () => {
+    const editorControlsSource = readFileSync("src/services/editor-controls.ts", "utf8");
+    const entryViewSource = readFileSync("src/views/entry-view.ts", "utf8");
+    const homeViewSource = readFileSync("src/views/home-view.ts", "utf8");
+    const styles = readFileSync("styles.css", "utf8");
+
+    assert.match(editorControlsSource, /t\("editor\.badgeToday"\)/);
+    assert.match(editorControlsSource, /t\("editor\.badgeBackfill"\)/);
+    assert.match(editorControlsSource, /new ChangeEntryDateModal\(/);
+    assert.match(editorControlsSource, /private async readDate\(file: TFile, expectedDate\?: LocalDate\)/);
+    assert.match(editorControlsSource, /this\.plugin\.app\.vault\.read\(file\)/);
+    assert.match(entryViewSource, /new ChangeEntryDateModal\(/);
+    assert.match(homeViewSource, /resolveHomePrimaryAction\(/);
+    assert.match(homeViewSource, /new ChangeEntryDateModal\(/);
+    assert.match(styles, /\.echo-journal__editor-date-badge\b/);
+    assert.match(styles, /\.echo-journal__change-date-modal\b/);
+  });
 });

@@ -135,7 +135,7 @@ describe("homePrimaryAction with draft awareness", () => {
     setLocale("en");
     assert.equal(homePrimaryAction(false), t("home.write"));
     assert.equal(homePrimaryAction(false, false), t("home.write"));
-    assert.equal(homePrimaryAction(false, true), t("home.continueDraft"));
+    assert.equal(homePrimaryAction(false, true), t("home.continueTodayDraft"));
     assert.equal(homePrimaryAction(true), null);
     assert.equal(homePrimaryAction(true, true), null);
   });

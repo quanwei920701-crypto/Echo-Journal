@@ -2,9 +2,9 @@ import {
   App, type CachedMetadata, type EventRef, getAllTags, normalizePath, parseYaml, stringifyYaml, TFile, TFolder,
 } from "obsidian";
 import { type EchoJournalSettings, type HabitDefinition, type JournalDraft, type JournalEntry, type JournalFrontmatter, type LocalDate, type MoodId } from "../domain/models";
-import { checkableHabitsOn, habitArchivedDate } from "../domain/habits";
-import { mergeHabitRecord, removeHabitFromRecordFields, type HabitCheckValue } from "../domain/habit-records";
-import { compareDates, isLocalDate, todayLocal } from "../domain/date";
+import { checkableHabitsOn, habitArchivedDate, habitIsTrackableOn } from "../domain/habits";
+import { mergeHabitRecord, mergeHabitRecordFields, removeHabitFromRecordFields, type HabitCheckValue, type HabitRecordFields } from "../domain/habit-records";
+import { compareDates, fullDate, isLocalDate, todayLocal } from "../domain/date";
 import { extractHistoricalDate } from "../domain/historical-date";
 import {
   buildHistoricalImportPlan,
@@ -38,6 +38,44 @@ export class DuplicateJournalDateError extends Error {
 }
 
 export class JournalConflictError extends Error {}
+
+export type ChangeEntryDateInspection =
+  | {
+    readonly ok: true;
+    readonly fromDate: LocalDate;
+    readonly targetDate: LocalDate;
+    readonly oldPath: string;
+    readonly targetPath: string;
+    readonly mergesRecordOnly: boolean;
+    readonly targetRecordOnlyDoneCount: number;
+  }
+  | {
+    readonly ok: false;
+    readonly reason:
+      | "invalid_date"
+      | "future_date"
+      | "same_date"
+      | "outside_journal"
+      | "source_conflict"
+      | "duplicate_target"
+      | "target_has_entry"
+      | "target_has_draft"
+      | "target_path_occupied";
+    readonly message: string;
+    readonly duplicateFiles?: TFile[];
+  };
+
+export interface ChangeEntryDateResult {
+  readonly file: TFile;
+  readonly oldPath: string;
+  readonly newPath: string;
+  readonly fromDate: LocalDate;
+  readonly targetDate: LocalDate;
+  readonly isDraft: boolean;
+  readonly mergedRecordOnly: boolean;
+  readonly mergedHabitsDone: string[];
+  readonly mergedHabitsMini: string[];
+}
 
 interface DraftResult {
   file: TFile;
@@ -744,6 +782,308 @@ export class JournalService {
     }
 
     return { imported, skipped, failed };
+  }
+
+  private extractHabitRecordFields(raw: Record<string, unknown>): HabitRecordFields {
+    return {
+      habitsDone: isStringArray(raw.habits_done) ? raw.habits_done : [],
+      habitsMini: isStringArray(raw.habits_mini) ? raw.habits_mini : [],
+      habitsNotDone: isStringArray(raw.habits_not_done) ? raw.habits_not_done : [],
+      habitLabels: isStringArray(raw.habit_labels) ? raw.habit_labels : [],
+    };
+  }
+
+  private hasHabitFields(raw: Record<string, unknown>): boolean {
+    return raw.habits_done !== undefined
+      || raw.habits_not_done !== undefined
+      || raw.habits_mini !== undefined
+      || raw.habit_labels !== undefined;
+  }
+
+  private async evaluateDateChange(
+    file: TFile,
+    fromDate: LocalDate,
+    targetDate: LocalDate,
+    now: Date,
+  ): Promise<
+    | {
+      ok: true;
+      fromDate: LocalDate;
+      targetDate: LocalDate;
+      oldPath: string;
+      targetPath: string;
+      sourceContent: string;
+      sourceRaw: Record<string, unknown>;
+      targetRecordOnlyFile?: TFile;
+      targetRecordOnlyPath?: string;
+      targetRecordOnlyContent?: string;
+      targetRecordOnlyRaw?: Record<string, unknown>;
+      targetRecordOnlyDoneCount: number;
+    }
+    | Extract<ChangeEntryDateInspection, { ok: false }>
+  > {
+    if (!isLocalDate(targetDate)) {
+      return { ok: false, reason: "invalid_date", message: t("error.invalidLocalDate") };
+    }
+    if (targetDate > todayLocal(now)) {
+      return { ok: false, reason: "future_date", message: t("changeDate.futureError") };
+    }
+    if (targetDate === fromDate) {
+      return { ok: false, reason: "same_date", message: t("changeDate.sameDateError") };
+    }
+    if (!this.isJournalPath(file.path)) {
+      return { ok: false, reason: "outside_journal", message: t("error.outsideJournal") };
+    }
+    const sourceContent = await this.app.vault.read(file);
+    const actualDate = journalDateFromContent(sourceContent);
+    if (actualDate !== fromDate) {
+      return {
+        ok: false,
+        reason: "source_conflict",
+        message: t("error.externalDate", { expected: fromDate, actual: actualDate ?? t("error.missingOrInvalid") }),
+      };
+    }
+    const sourceRaw = yamlFromContent(sourceContent);
+
+    const targetCandidates = (await this.candidatesByDate(targetDate)).filter((candidate) => candidate.path !== file.path);
+    if (targetCandidates.length > 1) {
+      return {
+        ok: false,
+        reason: "duplicate_target",
+        message: t("error.duplicateDate", { count: targetCandidates.length }),
+        duplicateFiles: targetCandidates,
+      };
+    }
+
+    let targetRecordOnlyFile: TFile | undefined;
+    let targetRecordOnlyPath: string | undefined;
+    let targetRecordOnlyContent: string | undefined;
+    let targetRecordOnlyRaw: Record<string, unknown> | undefined;
+    let targetRecordOnlyDoneCount = 0;
+
+    if (targetCandidates.length === 1) {
+      const targetFile = targetCandidates[0]!;
+      const targetContent = await this.app.vault.read(targetFile);
+      const targetRaw = yamlFromContent(targetContent);
+      const targetBody = bodyFromContent(targetContent).trim();
+      const isRecordOnly = targetRaw.journal === "echo-journal"
+        && targetRaw.echo_schema_version === 1
+        && targetRaw.entry_type === "record-only";
+      if (isRecordOnly) {
+        if (targetBody !== "") {
+          return {
+            ok: false,
+            reason: "target_has_entry",
+            message: t("changeDate.targetRecordHasBody", { date: fullDate(targetDate) }),
+          };
+        }
+        targetRecordOnlyFile = targetFile;
+        targetRecordOnlyPath = targetFile.path;
+        targetRecordOnlyContent = targetContent;
+        targetRecordOnlyRaw = targetRaw;
+        targetRecordOnlyDoneCount = isStringArray(targetRaw.habits_done) ? targetRaw.habits_done.length : 0;
+      } else if (targetRaw.journal_draft === true && targetRaw.journal === undefined && targetRaw.entry_type === undefined) {
+        return {
+          ok: false,
+          reason: "target_has_draft",
+          message: t("changeDate.targetHasDraft", { date: fullDate(targetDate) }),
+        };
+      } else {
+        return {
+          ok: false,
+          reason: "target_has_entry",
+          message: t("changeDate.targetHasEntry", { date: fullDate(targetDate) }),
+        };
+      }
+    }
+
+    const targetPath = this.entryPath(targetDate);
+    const occupied = this.app.vault.getAbstractFileByPath(targetPath);
+    if (occupied && occupied !== file && occupied !== targetRecordOnlyFile) {
+      return {
+        ok: false,
+        reason: "target_path_occupied",
+        message: occupied instanceof TFile
+          ? t("error.targetFile", { path: targetPath })
+          : t("error.targetFolder", { path: targetPath }),
+      };
+    }
+
+    const parentFolder = targetPath.split("/").slice(0, -1).join("/");
+    if (parentFolder) {
+      try {
+        this.validateFolderTarget(parentFolder);
+      } catch (error) {
+        return {
+          ok: false,
+          reason: "target_path_occupied",
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      fromDate,
+      targetDate,
+      oldPath: file.path,
+      targetPath,
+      sourceContent,
+      sourceRaw,
+      targetRecordOnlyFile,
+      targetRecordOnlyPath,
+      targetRecordOnlyContent,
+      targetRecordOnlyRaw,
+      targetRecordOnlyDoneCount,
+    };
+  }
+
+  async inspectDateChange(
+    file: TFile,
+    fromDate: LocalDate,
+    targetDate: LocalDate,
+    now = new Date(),
+  ): Promise<ChangeEntryDateInspection> {
+    const plan = await this.evaluateDateChange(file, fromDate, targetDate, now);
+    if (!plan.ok) return plan;
+    return {
+      ok: true,
+      fromDate: plan.fromDate,
+      targetDate: plan.targetDate,
+      oldPath: plan.oldPath,
+      targetPath: plan.targetPath,
+      mergesRecordOnly: Boolean(plan.targetRecordOnlyFile),
+      targetRecordOnlyDoneCount: plan.targetRecordOnlyDoneCount,
+    };
+  }
+
+  async changeEntryDate(
+    file: TFile,
+    fromDate: LocalDate,
+    targetDate: LocalDate,
+    now = new Date(),
+  ): Promise<ChangeEntryDateResult> {
+    const plan = await this.evaluateDateChange(file, fromDate, targetDate, now);
+    if (!plan.ok) {
+      if (plan.reason === "duplicate_target" && plan.duplicateFiles) {
+        throw new DuplicateJournalDateError(targetDate, plan.duplicateFiles);
+      }
+      if (plan.reason === "invalid_date" || plan.reason === "future_date" || plan.reason === "same_date") {
+        throw new Error(plan.message);
+      }
+      throw new JournalConflictError(plan.message);
+    }
+
+    const isDraft = plan.sourceRaw.journal_draft === true
+      && plan.sourceRaw.journal === undefined
+      && plan.sourceRaw.entry_type === undefined;
+    const sourceHabits = this.extractHabitRecordFields(plan.sourceRaw);
+    const targetHabits = plan.targetRecordOnlyRaw
+      ? this.extractHabitRecordFields(plan.targetRecordOnlyRaw)
+      : { habitsDone: [], habitsMini: [], habitsNotDone: [], habitLabels: [] };
+    const habitById = new Map(this.getSettings().habits.map((habit) => [habit.habitId, habit]));
+    const merged = mergeHabitRecordFields(sourceHabits, targetHabits, {
+      keepNotDone: (habitId) => {
+        const habit = habitById.get(habitId);
+        return !habit || habitIsTrackableOn(habit, targetDate);
+      },
+    });
+    const shouldWriteHabits = Boolean(plan.targetRecordOnlyFile) || this.hasHabitFields(plan.sourceRaw);
+
+    const parentFolder = plan.targetPath.split("/").slice(0, -1).join("/");
+    if (parentFolder) await this.ensureFolder(parentFolder);
+
+    const oldPath = plan.oldPath;
+    const timestamp = now.toISOString();
+    let trashedRecordOnly = false;
+    let renamed = false;
+    let updatedFrontmatter: Record<string, unknown> | null = null;
+
+    try {
+      if (plan.targetRecordOnlyFile && plan.targetRecordOnlyPath) {
+        await this.app.fileManager.trashFile(plan.targetRecordOnlyFile);
+        this.index.onFileDeleted(plan.targetRecordOnlyPath);
+        trashedRecordOnly = true;
+      }
+      if (oldPath !== plan.targetPath) {
+        await this.app.fileManager.renameFile(file, plan.targetPath);
+        renamed = true;
+      }
+      await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+        if (frontmatter.journal_date !== fromDate) {
+          throw new JournalConflictError(t("error.dateConflictBeforeSave"));
+        }
+        frontmatter.journal_date = targetDate;
+        frontmatter.updated_at = timestamp;
+        const backfilled = targetDate < todayLocal(now);
+        frontmatter.backfilled = backfilled;
+        if (backfilled && !frontmatter.backfilled_at) {
+          frontmatter.backfilled_at = timestamp;
+        } else if (!backfilled) {
+          delete frontmatter.backfilled_at;
+        }
+
+        if (shouldWriteHabits) {
+          if (isDraft && merged.habitsDone.length === 0 && merged.habitsNotDone.length === 0) {
+            delete frontmatter.habits_done;
+            delete frontmatter.habits_not_done;
+            delete frontmatter.habits_mini;
+            delete frontmatter.habit_labels;
+            delete frontmatter.habits_recorded_at;
+          } else {
+            frontmatter.habits_done = merged.habitsDone;
+            frontmatter.habits_not_done = merged.habitsNotDone;
+            frontmatter.habit_labels = merged.habitLabels;
+            if (merged.habitsMini && merged.habitsMini.length > 0) {
+              frontmatter.habits_mini = merged.habitsMini;
+            } else {
+              delete frontmatter.habits_mini;
+            }
+            if (merged.habitsDone.length > 0 || merged.habitsNotDone.length > 0) {
+              const targetRecordedAt = typeof plan.targetRecordOnlyRaw?.habits_recorded_at === "string"
+                ? plan.targetRecordOnlyRaw.habits_recorded_at
+                : undefined;
+              frontmatter.habits_recorded_at = typeof frontmatter.habits_recorded_at === "string"
+                ? frontmatter.habits_recorded_at
+                : (targetRecordedAt ?? timestamp);
+            } else {
+              delete frontmatter.habits_recorded_at;
+            }
+          }
+        }
+        updatedFrontmatter = { ...frontmatter };
+      });
+    } catch (error) {
+      if (renamed && file.path !== oldPath) {
+        await this.app.fileManager.renameFile(file, oldPath).catch(() => undefined);
+      }
+      if (trashedRecordOnly && plan.targetRecordOnlyPath && plan.targetRecordOnlyContent !== undefined) {
+        const restored = await this.app.vault.create(plan.targetRecordOnlyPath, plan.targetRecordOnlyContent).catch(() => undefined);
+        if (restored) {
+          this.index.onFileCreated(restored);
+        }
+      }
+      throw error;
+    }
+
+    if (oldPath !== file.path) {
+      this.index.onFileDeleted(oldPath);
+    }
+    if (updatedFrontmatter) {
+      this.index.upsertFromFrontmatter(file, updatedFrontmatter);
+    }
+
+    return {
+      file,
+      oldPath,
+      newPath: file.path,
+      fromDate,
+      targetDate,
+      isDraft,
+      mergedRecordOnly: Boolean(plan.targetRecordOnlyFile),
+      mergedHabitsDone: merged.habitsDone,
+      mergedHabitsMini: merged.habitsMini ?? [],
+    };
   }
 
   private async rollbackHabitHistory(originals: Map<string, string>, created: Set<string>): Promise<void> {

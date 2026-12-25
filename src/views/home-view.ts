@@ -1,9 +1,10 @@
-import { ItemView, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, TFile, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { addDays, formatLocalDate, fullDate, parseLocalDate, todayLocal } from "../domain/date";
 import { displayMoodLabel, moodById, sortedMoods } from "../domain/moods";
-import { homePrimaryAction } from "../domain/flow";
+import { resolveHomePrimaryAction } from "../domain/flow";
 import type { JournalDraft, JournalEntry, LocalDate, MoodId } from "../domain/models";
 import type { EchoJournalPluginApi } from "../plugin-api";
+import { ChangeEntryDateModal } from "./modals";
 import { actionButton, clear, iconButton, nav, pageHeader, renderHabitResults, showError, sourceRoute, summary } from "./ui";
 import { createCalendarPeriodPicker } from "./calendar-period-picker";
 import { createCalendarGrid } from "./calendar-grid";
@@ -97,9 +98,19 @@ export class HomeView extends ItemView {
     const byDate = new Map(entries.map((entry) => [entry.date, entry]));
     const draftByDate = new Map(drafts.filter((draft) => !byDate.has(draft.date)).map((draft) => [draft.date, draft]));
     const header = pageHeader(this.contentEl, fullDate(today));
-    const primaryAction = homePrimaryAction(byDate.has(today), draftByDate.has(today));
+    const selected = this.state.selected;
+    const primaryAction = resolveHomePrimaryAction({
+      today,
+      selected,
+      hasTodayEntry: byDate.has(today),
+      hasTodayDraft: draftByDate.has(today),
+      hasSelectedEntry: selected ? byDate.has(selected) : false,
+      hasSelectedDraft: selected ? draftByDate.has(selected) : false,
+    });
     const hasHeaderPrimaryAction = Boolean(primaryAction);
-    if (primaryAction) actionButton(header, primaryAction, () => this.plugin.openEditor(today, sourceRoute(HOME_VIEW, this.getState(), this.contentEl.scrollTop)), true);
+    if (primaryAction) {
+      actionButton(header, primaryAction.label, () => this.plugin.openEditor(primaryAction.date, sourceRoute(HOME_VIEW, this.getState(), this.contentEl.scrollTop)), true);
+    }
 
     const layout = this.contentEl.createDiv({ cls: "echo-journal__home-layout" });
     this.renderCalendar(layout, byDate, draftByDate, today);
@@ -252,6 +263,21 @@ export class HomeView extends ItemView {
         }
       }, true);
       actionButton(actions, t("home.continueDraft"), () => this.plugin.openEditor(date, sourceRoute(HOME_VIEW, this.getState(), this.contentEl.scrollTop)));
+      actionButton(actions, t("entry.changeDate"), () => {
+        const file = this.app.vault.getAbstractFileByPath(draft.path);
+        if (!(file instanceof TFile)) {
+          showError(new Error(t("entry.missing")), t("entry.changeDate"));
+          return;
+        }
+        new ChangeEntryDateModal(this.plugin, file, date, {
+          onChanged: async (result) => {
+            this.state.selected = result.targetDate;
+            this.state.month = result.targetDate.slice(0, 7);
+            this.state.weekAnchor = result.targetDate;
+            await this.render();
+          },
+        }).open();
+      });
       return;
     }
     if (!entry) {
@@ -281,6 +307,21 @@ export class HomeView extends ItemView {
       date,
     }));
     echoBtn.addClass("echo-journal__summary-echo-btn");
+    actionButton(summaryActions, t("entry.changeDate"), () => {
+      const file = this.app.vault.getAbstractFileByPath(entry.path);
+      if (!(file instanceof TFile)) {
+        showError(new Error(t("entry.missing")), t("entry.changeDate"));
+        return;
+      }
+      new ChangeEntryDateModal(this.plugin, file, date, {
+        onChanged: async (result) => {
+          this.state.selected = result.targetDate;
+          this.state.month = result.targetDate.slice(0, 7);
+          this.state.weekAnchor = result.targetDate;
+          await this.render();
+        },
+      }).open();
+    });
   }
 
   private resolveWeekAnchor(today: LocalDate): LocalDate {

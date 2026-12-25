@@ -7,6 +7,7 @@ import { dailyPromptForDate } from "../domain/prompts";
 import type { LocalDate, MoodId, SourceRoute } from "../domain/models";
 import type { EchoJournalPluginApi } from "../plugin-api";
 import { DuplicateJournalDateError } from "./journal-service";
+import { ChangeEntryDateModal } from "../views/modals";
 import { t } from "../i18n";
 
 interface DraftUiState {
@@ -45,6 +46,33 @@ export class EditorControlsService {
     this.drafts.set(path, state);
   }
 
+  async onEntryDateChanged(
+    oldPath: string,
+    newPath: string,
+    targetDate: LocalDate,
+    mergedHabitsDone: readonly string[],
+    mergedHabitsMini: readonly string[],
+  ): Promise<void> {
+    const existing = this.drafts.get(oldPath) ?? this.drafts.get(newPath);
+    if (oldPath !== newPath) {
+      this.drafts.delete(oldPath);
+    }
+    const state: DraftUiState = existing ?? { date: targetDate, checked: new Set<string>(), mini: new Set<string>() };
+    state.date = targetDate;
+    const mergedMiniSet = new Set(mergedHabitsMini);
+    for (const id of mergedHabitsDone) {
+      state.checked.add(id);
+      if (mergedMiniSet.has(id)) {
+        if (!state.mini.has(id)) state.mini.add(id);
+      } else {
+        state.mini.delete(id);
+      }
+    }
+    state.hydrated = true;
+    this.drafts.set(newPath, state);
+    await this.refresh(true);
+  }
+
   dispose(): void {
     this.disposed = true;
     this.editorViewCleanup?.();
@@ -78,9 +106,10 @@ export class EditorControlsService {
       }
       return;
     }
-    const observedDate = await this.readDate(file);
+    const hintDate = this.drafts.get(file.path)?.date ?? journalDateFromBasename(file.basename) ?? undefined;
+    const observedDate = await this.readDate(file, hintDate);
     if (this.disposed || sequence !== this.refreshSequence || view.file !== file) return;
-    const expectedDate = this.drafts.get(file.path)?.date ?? journalDateFromBasename(file.basename) ?? observedDate;
+    const expectedDate = hintDate ?? observedDate;
     if (!expectedDate) return;
     const existing = view.contentEl.querySelector<HTMLElement>(".echo-journal-editor-controls");
     if (existing && !rebuild) return;
@@ -94,10 +123,12 @@ export class EditorControlsService {
     this.mount(view, file, expectedDate, observedDate, yesterdayDoneIds);
   }
 
-  private async readDate(file: TFile): Promise<LocalDate | null> {
+  private async readDate(file: TFile, expectedDate?: LocalDate): Promise<LocalDate | null> {
     const raw = this.plugin.app.metadataCache.getFileCache(file)?.frontmatter;
-    if (typeof raw?.journal_date === "string" && isLocalDate(raw.journal_date)) return raw.journal_date;
-    const content = await this.plugin.app.vault.cachedRead(file);
+    if (typeof raw?.journal_date === "string" && isLocalDate(raw.journal_date)) {
+      if (!expectedDate || raw.journal_date === expectedDate) return raw.journal_date;
+    }
+    const content = await this.plugin.app.vault.read(file);
     const value = /^journal_date:\s*["']?([0-9]{4}-[0-9]{2}-[0-9]{2})["']?\s*$/m.exec(content)?.[1];
     return value && isLocalDate(value) ? value : null;
   }
@@ -128,7 +159,22 @@ export class EditorControlsService {
     panel.className = "echo-journal echo-journal-editor-controls";
     panel.setAttribute("aria-label", t("editor.panelLabel"));
     const header = panel.createDiv({ cls: "echo-journal__editor-header" });
-    header.createEl("strong", { text: fullDate(date) });
+    const titleGroup = header.createDiv({ cls: "echo-journal__editor-title-group" });
+    titleGroup.createEl("strong", { text: fullDate(date) });
+    const isToday = date === todayLocal();
+    titleGroup.createSpan({
+      text: isToday ? t("editor.badgeToday") : t("editor.badgeBackfill"),
+      cls: `echo-journal__editor-date-badge ${isToday ? "is-today" : "is-backfill"}`,
+    });
+    const changeDateBtn = titleGroup.createEl("button", {
+      text: t("entry.changeDate"),
+      cls: "echo-journal__editor-change-date-btn",
+      attr: { type: "button" },
+    });
+    changeDateBtn.disabled = observedDate !== date;
+    changeDateBtn.addEventListener("click", () => {
+      new ChangeEntryDateModal(this.plugin, file, date, { view }).open();
+    });
     const mobileToggle = header.createEl("button", {
       text: t("editor.collapseMood"),
       cls: "echo-journal__editor-mobile-toggle",

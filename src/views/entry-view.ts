@@ -1,9 +1,10 @@
-import { ItemView, MarkdownRenderer, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownRenderer, TFile, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import { fullDate } from "../domain/date";
 import { displayMoodLabel, moodById } from "../domain/moods";
 import type { LocalDate, SourceRoute } from "../domain/models";
 import type { EchoJournalPluginApi } from "../plugin-api";
 import { DuplicateJournalDateError } from "../services/journal-service";
+import { ChangeEntryDateModal } from "./modals";
 import { actionButton, clear, renderHabitResults, restoreSource, showError } from "./ui";
 import { ENTRY_VIEW } from "./view-constants";
 import { t } from "../i18n";
@@ -42,7 +43,21 @@ export class EntryView extends ItemView {
       const header = this.contentEl.createDiv({ cls: "echo-journal__entry-header" });
       actionButton(header, t("common.back"), () => this.plugin.canGoBack() ? this.plugin.goBack() : restoreSource(this.plugin, this.state.source));
       header.createEl("h1", { text: fullDate(entry.date) });
-      actionButton(header, t("entry.edit"), () => this.plugin.openEditor(entry.date, this.state.source), true);
+      const headerActions = header.createDiv({ cls: "echo-journal__entry-header-actions" });
+      actionButton(headerActions, t("entry.changeDate"), () => {
+        const file = this.app.vault.getAbstractFileByPath(entry.path);
+        if (!(file instanceof TFile)) {
+          showError(new Error(t("entry.missing")), t("entry.changeDate"));
+          return;
+        }
+        new ChangeEntryDateModal(this.plugin, file, entry.date, {
+          onChanged: async (result) => {
+            this.state.date = result.targetDate;
+            await this.render();
+          },
+        }).open();
+      });
+      actionButton(headerActions, t("entry.edit"), () => this.plugin.openEditor(entry.date, this.state.source), true);
       const content = this.contentEl.createDiv({ cls: "echo-journal__entry-content" });
       const metadata = content.createDiv({ cls: "echo-journal__entry-meta" });
       const mood = moodById(this.plugin.settings.moodAppearance, entry.frontmatter.mood_id);

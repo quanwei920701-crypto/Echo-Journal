@@ -229,6 +229,30 @@ export class AiEchoService {
     void this.persist();
   }
 
+  onEntryDateChanged(oldPath: string, newPath: string, newDate: LocalDate): void {
+    const apply = (): void => {
+      const nextMemories = { ...this.doc.memories };
+      const existing = nextMemories[oldPath];
+      if (existing) {
+        if (oldPath !== newPath) delete nextMemories[oldPath];
+        nextMemories[newPath] = { ...existing, path: newPath, date: newDate };
+      }
+      this.doc = {
+        version: 1,
+        memories: nextMemories,
+        echoResults: {},
+        moodReflections: {},
+        habitReflections: {},
+      };
+      void this.persist();
+    };
+    if (this.loaded) {
+      apply();
+    } else {
+      void this.ensureLoaded().then(apply);
+    }
+  }
+
   async clearAllCache(): Promise<void> {
     this.pauseIndexing();
     this.inFlightEchoRequests.clear();

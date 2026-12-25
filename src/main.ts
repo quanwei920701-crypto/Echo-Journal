@@ -1,4 +1,4 @@
-import { moment, Notice, Plugin, TFile, type ViewState, type WorkspaceLeaf } from "obsidian";
+import { MarkdownView, moment, Notice, Plugin, TFile, type ViewState, type WorkspaceLeaf } from "obsidian";
 import type { LocalDate, SourceRoute } from "./domain/models";
 import { todayLocal } from "./domain/date";
 import { extendTrackingOrigin, removeHabitDefinition } from "./domain/habits";
@@ -8,7 +8,7 @@ import { AiEchoService } from "./services/ai-echo-service";
 import { EchoService, type EchoKind } from "./services/echo-service";
 import { EditorControlsService } from "./services/editor-controls";
 import { ExportService } from "./services/export-service";
-import { DuplicateJournalDateError, JournalService } from "./services/journal-service";
+import { DuplicateJournalDateError, JournalService, type ChangeEntryDateResult } from "./services/journal-service";
 import { loadSettings, migrateSettings } from "./services/settings";
 import { RecoveryService } from "./services/recovery-service";
 import { EchoJournalSettingTab } from "./settings/settings-tab";
@@ -228,6 +228,86 @@ export default class EchoJournalPlugin extends Plugin implements EchoJournalPlug
       delete this.settings.habitReportColors[habitId];
     }
     await this.saveSettings();
+  }
+
+  async changeEntryDate(
+    file: TFile,
+    fromDate: LocalDate,
+    targetDate: LocalDate,
+    options: { view?: MarkdownView } = {},
+  ): Promise<ChangeEntryDateResult> {
+    const viewsToSave = new Set<MarkdownView>();
+    if (options.view && options.view.file?.path === file.path) {
+      viewsToSave.add(options.view);
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      const mdView = leaf.view;
+      if (mdView instanceof MarkdownView && mdView.file?.path === file.path) {
+        viewsToSave.add(mdView);
+      }
+    }
+    for (const mdView of viewsToSave) {
+      await mdView.save();
+    }
+
+    const result = await this.journals.changeEntryDate(file, fromDate, targetDate);
+
+    if (result.mergedHabitsDone.length > 0) {
+      const doneSet = new Set(result.mergedHabitsDone);
+      let settingsChanged = false;
+      const previousHabits = this.settings.habits.map((habit) => ({ ...habit }));
+      this.settings.habits = this.settings.habits.map((habit) => {
+        if (!doneSet.has(habit.habitId)) return habit;
+        const extended = extendTrackingOrigin(habit, result.targetDate);
+        if (extended !== habit) settingsChanged = true;
+        return extended;
+      });
+      if (settingsChanged) {
+        try {
+          await this.saveSettings();
+        } catch (error) {
+          this.settings.habits = previousHabits;
+          new Notice(t("common.saveFailed", { error: error instanceof Error ? error.message : String(error) }), 8000);
+        }
+      }
+    }
+
+    this.aiEchoes.onEntryDateChanged(result.oldPath, result.newPath, result.targetDate);
+    await this.editorControls.onEntryDateChanged(
+      result.oldPath,
+      result.newPath,
+      result.targetDate,
+      result.mergedHabitsDone,
+      result.mergedHabitsMini,
+    );
+
+    for (const leaf of this.app.workspace.getLeavesOfType(ENTRY_VIEW)) {
+      const state = leaf.view.getState();
+      if (state && typeof state === "object" && state.date === result.fromDate) {
+        await leaf.view.setState({ ...state, date: result.targetDate }, { history: false });
+      }
+    }
+    for (const leaf of this.app.workspace.getLeavesOfType(HOME_VIEW)) {
+      const state = leaf.view.getState();
+      if (state && typeof state === "object" && state.selected === result.fromDate) {
+        await leaf.view.setState({
+          ...state,
+          selected: result.targetDate,
+          month: result.targetDate.slice(0, 7),
+          weekAnchor: result.targetDate,
+        }, { history: false });
+      }
+    }
+    if (this.lastEchoBrowseState?.date === result.fromDate) {
+      this.lastEchoBrowseState = {
+        mode: result.targetDate === todayLocal() ? "today" : "past",
+        date: result.targetDate,
+        month: result.targetDate.slice(0, 7),
+      };
+    }
+
+    this.refreshOpenViews();
+    return result;
   }
 
   applyLanguagePreference(): void {
